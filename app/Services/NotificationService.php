@@ -513,6 +513,29 @@ class NotificationService
     }
 
     /**
+     * Notify HR roles that a pending leave request changed after they approved it,
+     * so their approval was reset and it needs to be reviewed again.
+     */
+    public function notifyHrRolesAboutLeaveRequestChange(string $requesterName, string $leaveType, string $startDate, string $endDate, int $requestId): void
+    {
+        $title = 'Leave Request Changed - Re-approval Needed';
+        $message = "{$requesterName}'s pending {$leaveType} request was changed to {$startDate} to {$endDate}. Earlier HR/Admin approval was reset; please review it again.";
+
+        $data = [
+            'requester' => $requesterName,
+            'type' => $leaveType,
+            'start_date' => $startDate,
+            'end_date' => $endDate,
+            'request_id' => $requestId,
+            'link' => route('leave-requests.show', $requestId),
+        ];
+
+        $this->notifyUsersByRole('HR', 'leave_request', $title, $message, $data);
+        $this->notifyUsersByRole('Admin', 'leave_request', $title, $message, $data);
+        $this->notifyUsersByRole('Super Admin', 'leave_request', $title, $message, $data);
+    }
+
+    /**
      * Notify Admin roles that HR has approved a leave request (pending Admin approval).
      */
     public function notifyAdminAboutHrApproval(string $requesterName, string $leaveType, string $hrApproverName, int $requestId): void

@@ -10,6 +10,7 @@ use App\Models\LeaveRequestDay;
 use App\Models\LeaveRequestDeniedDate;
 use App\Models\User;
 use App\Services\LeaveCreditService;
+use Carbon\Carbon;
 use Illuminate\Foundation\Http\Middleware\ValidateCsrfToken;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Mail;
@@ -1385,5 +1386,205 @@ class LeaveRequestDayStatusTest extends TestCase
         $this->assertEquals('HR completed approval', $leaveRequest->hr_review_notes);
 
         $this->assertCount(0, LeaveRequestDeniedDate::where('leave_request_id', $leaveRequest->id)->get());
+    }
+
+    /**
+     * Create a pending VL request that the TL and HR approved, with HR's
+     * pre-assigned per-day statuses for each date in the period.
+     */
+    private function createHrApprovedVlWithPreAssignedDays(string $startDate, string $endDate): LeaveRequest
+    {
+        $leaveRequest = LeaveRequest::factory()
+            ->tlApproved(User::factory()->create(['role' => 'Team Lead', 'is_approved' => true]))
+            ->hrApproved($this->hr)
+            ->create([
+                'user_id' => $this->agent->id,
+                'leave_type' => 'VL',
+                'start_date' => $startDate,
+                'end_date' => $endDate,
+                'days_requested' => 2,
+                'reason' => 'Family reunion out of town.',
+                'campaign_department' => 'Sales',
+            ]);
+
+        foreach ([$startDate, $endDate] as $date) {
+            LeaveRequestDay::create([
+                'leave_request_id' => $leaveRequest->id,
+                'date' => $date,
+                'day_status' => LeaveRequestDay::STATUS_VL_CREDITED,
+                'assigned_by' => $this->hr->id,
+                'assigned_at' => now(),
+            ]);
+        }
+
+        return $leaveRequest;
+    }
+
+    #[Test]
+    public function it_clears_pre_assigned_days_and_resets_hr_approval_when_pending_dates_change(): void
+    {
+        $this->giveVlCredits(3);
+        $monday = now()->addWeeks(4)->startOfWeek();
+        $wednesday = $monday->copy()->addDays(2);
+        $leaveRequest = $this->createHrApprovedVlWithPreAssignedDays(
+            $wednesday->format('Y-m-d'),
+            $wednesday->copy()->addDay()->format('Y-m-d')
+        );
+
+        $response = $this->actingAs($this->admin)->put(route('leave-requests.update', $leaveRequest), [
+            'leave_type' => 'VL',
+            'start_date' => $monday->format('Y-m-d'),
+            'end_date' => $wednesday->format('Y-m-d'),
+            'reason' => $leaveRequest->reason,
+            'campaign_department' => 'Sales',
+        ]);
+
+        $response->assertRedirect(route('leave-requests.show', $leaveRequest));
+        $response->assertSessionDoesntHaveErrors();
+
+        $leaveRequest->refresh();
+        $this->assertSame($monday->format('Y-m-d'), $leaveRequest->start_date->format('Y-m-d'));
+        $this->assertSame('pending', $leaveRequest->status);
+        $this->assertSame(0, $leaveRequest->days()->count());
+        $this->assertNull($leaveRequest->hr_approved_by);
+        $this->assertNull($leaveRequest->hr_approved_at);
+        $this->assertNull($leaveRequest->hr_review_notes);
+        $this->assertNotNull($leaveRequest->tl_approved_by);
+        $this->assertDatabaseHas('notifications', [
+            'user_id' => $this->hr->id,
+            'title' => 'Leave Request Changed - Re-approval Needed',
+        ]);
+    }
+
+    #[Test]
+    public function it_keeps_pre_assigned_days_and_approval_when_a_pending_edit_leaves_the_dates_unchanged(): void
+    {
+        $this->giveVlCredits(3);
+        $wednesday = now()->addWeeks(4)->startOfWeek()->addDays(2);
+        $leaveRequest = $this->createHrApprovedVlWithPreAssignedDays(
+            $wednesday->format('Y-m-d'),
+            $wednesday->copy()->addDay()->format('Y-m-d')
+        );
+
+        $response = $this->actingAs($this->admin)->put(route('leave-requests.update', $leaveRequest), [
+            'leave_type' => 'VL',
+            'start_date' => $leaveRequest->start_date->format('Y-m-d'),
+            'end_date' => $leaveRequest->end_date->format('Y-m-d'),
+            'reason' => 'Family reunion out of town, updated details.',
+            'campaign_department' => 'Sales',
+        ]);
+
+        $response->assertSessionDoesntHaveErrors();
+
+        $leaveRequest->refresh();
+        $this->assertSame('Family reunion out of town, updated details.', $leaveRequest->reason);
+        $this->assertSame(2, $leaveRequest->days()->count());
+        $this->assertSame($this->hr->id, $leaveRequest->hr_approved_by);
+        $this->assertDatabaseMissing('notifications', ['title' => 'Leave Request Changed - Re-approval Needed']);
+    }
+
+    #[Test]
+    public function it_forbids_the_employee_from_editing_a_pending_request_once_hr_has_approved(): void
+    {
+        $monday = now()->addWeeks(4)->startOfWeek();
+        $wednesday = $monday->copy()->addDays(2);
+        $leaveRequest = $this->createHrApprovedVlWithPreAssignedDays(
+            $wednesday->format('Y-m-d'),
+            $wednesday->copy()->addDay()->format('Y-m-d')
+        );
+
+        $this->actingAs($this->agent)->get(route('leave-requests.edit', $leaveRequest))->assertForbidden();
+
+        $this->actingAs($this->agent)->put(route('leave-requests.update', $leaveRequest), [
+            'leave_type' => 'VL',
+            'start_date' => $monday->format('Y-m-d'),
+            'end_date' => $wednesday->format('Y-m-d'),
+            'reason' => $leaveRequest->reason,
+            'campaign_department' => 'Sales',
+        ])->assertForbidden();
+
+        $leaveRequest->refresh();
+        $this->assertSame($wednesday->format('Y-m-d'), $leaveRequest->start_date->format('Y-m-d'));
+        $this->assertSame(2, $leaveRequest->days()->count());
+        $this->assertSame($this->hr->id, $leaveRequest->hr_approved_by);
+    }
+
+    /**
+     * Create an approved 3-day VL (Mon-Wed, four weeks out) with a credited day
+     * record per date.
+     *
+     * @return array{0: LeaveRequest, 1: Carbon}
+     */
+    private function createApprovedVlWithThreeCreditedDays(): array
+    {
+        $this->giveVlCredits(5)->update(['credits_used' => 3, 'credits_balance' => 2]);
+        $monday = now()->addWeeks(4)->startOfWeek();
+
+        $leaveRequest = LeaveRequest::factory()->fullyApproved($this->admin, $this->hr)->create([
+            'user_id' => $this->agent->id,
+            'leave_type' => 'VL',
+            'start_date' => $monday->format('Y-m-d'),
+            'end_date' => $monday->copy()->addDays(2)->format('Y-m-d'),
+            'days_requested' => 3,
+            'credits_deducted' => 3,
+            'credits_year' => now()->year,
+            'reason' => 'Family reunion out of town.',
+            'campaign_department' => 'Sales',
+        ]);
+
+        foreach (range(0, 2) as $offset) {
+            LeaveRequestDay::create([
+                'leave_request_id' => $leaveRequest->id,
+                'date' => $monday->copy()->addDays($offset)->format('Y-m-d'),
+                'day_status' => LeaveRequestDay::STATUS_VL_CREDITED,
+            ]);
+        }
+
+        return [$leaveRequest, $monday];
+    }
+
+    #[Test]
+    public function it_removes_the_day_record_for_a_date_dropped_by_a_work_day_adjustment(): void
+    {
+        [$leaveRequest, $monday] = $this->createApprovedVlWithThreeCreditedDays();
+
+        $response = $this->actingAs($this->admin)->post(route('leave-requests.adjust-for-work', $leaveRequest), [
+            'work_date' => $monday->format('Y-m-d'),
+            'adjustment_type' => 'start_late',
+            'notes' => 'Agent reported on Monday.',
+        ]);
+
+        $response->assertSessionDoesntHaveErrors();
+
+        $leaveRequest->refresh();
+        $this->assertSame($monday->copy()->addDay()->format('Y-m-d'), $leaveRequest->start_date->format('Y-m-d'));
+        $this->assertSame(
+            [$monday->copy()->addDay()->format('Y-m-d'), $monday->copy()->addDays(2)->format('Y-m-d')],
+            $leaveRequest->days()->orderBy('date')->get()->map(fn ($day) => $day->date->format('Y-m-d'))->all()
+        );
+    }
+
+    #[Test]
+    public function it_removes_day_records_outside_the_new_period_when_approved_dates_are_edited(): void
+    {
+        [$leaveRequest, $monday] = $this->createApprovedVlWithThreeCreditedDays();
+
+        $response = $this->actingAs($this->admin)->put(route('leave-requests.update', $leaveRequest), [
+            'leave_type' => 'VL',
+            'start_date' => $monday->format('Y-m-d'),
+            'end_date' => $monday->copy()->addDay()->format('Y-m-d'),
+            'reason' => $leaveRequest->reason,
+            'campaign_department' => 'Sales',
+            'date_modification_reason' => 'Agent returns a day early.',
+        ]);
+
+        $response->assertSessionDoesntHaveErrors();
+
+        $leaveRequest->refresh();
+        $this->assertSame($monday->copy()->addDay()->format('Y-m-d'), $leaveRequest->end_date->format('Y-m-d'));
+        $this->assertSame(
+            [$monday->format('Y-m-d'), $monday->copy()->addDay()->format('Y-m-d')],
+            $leaveRequest->days()->orderBy('date')->get()->map(fn ($day) => $day->date->format('Y-m-d'))->all()
+        );
     }
 }

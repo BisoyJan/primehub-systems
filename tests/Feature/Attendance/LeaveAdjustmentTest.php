@@ -6,6 +6,7 @@ use App\Models\Attendance;
 use App\Models\EmployeeSchedule;
 use App\Models\LeaveCredit;
 use App\Models\LeaveRequest;
+use App\Models\LeaveRequestDay;
 use App\Models\Site;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -276,5 +277,42 @@ class LeaveAdjustmentTest extends TestCase
         $expectedEnd = now()->parse($middle)->subDay()->format('Y-m-d');
         $this->assertSame($expectedEnd, $fresh->end_date->format('Y-m-d'),
             'Original leave end_date should be the day before the worked middle day.');
+    }
+
+    /**
+     * Middle-day split: per-day statuses follow their dates, and the worked day's record is dropped.
+     */
+    #[Test]
+    public function per_day_statuses_follow_their_segment_when_leave_is_split(): void
+    {
+        $schedule = $this->makeSchedule();
+        $this->makeLeaveCredit($this->currentYear);
+
+        $start = now()->startOfYear()->addMonths(2)->format('Y-m-d');
+        $middle = now()->startOfYear()->addMonths(2)->addDays(1)->format('Y-m-d');
+        $end = now()->startOfYear()->addMonths(2)->addDays(2)->format('Y-m-d');
+        $leave = $this->makeLeave($start, $end, $this->currentYear, 3.0);
+        $attendance = $this->makeAttendance($schedule, $leave, $middle);
+
+        foreach ([$start, $middle, $end] as $date) {
+            LeaveRequestDay::create([
+                'leave_request_id' => $leave->id,
+                'date' => $date,
+                'day_status' => LeaveRequestDay::STATUS_VL_CREDITED,
+            ]);
+        }
+
+        $this->verify($attendance, [
+            'status' => 'on_time',
+            'actual_time_in' => $middle.' 09:00:00',
+            'actual_time_out' => $middle.' 18:00:00',
+        ]);
+
+        $sibling = LeaveRequest::where('user_id', $this->employee->id)->whereKeyNot($leave->id)->firstOrFail();
+        $dayDates = fn (LeaveRequest $request) => $request->days()->orderBy('date')->get()
+            ->map(fn (LeaveRequestDay $day) => $day->date->format('Y-m-d'))->all();
+
+        $this->assertSame([$start], $dayDates($leave));
+        $this->assertSame([$end], $dayDates($sibling));
     }
 }

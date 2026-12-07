@@ -73,6 +73,7 @@ Key methods:
 - `notifyLeaveRequestStatusChange($user, $status, $leaveType, $requestId)` - Notify about leave request status change
 - `notifyHrRolesAboutNewLeaveRequest(...)` - Notify HR/Admin about new leave request
 - `notifyHrRolesAboutLeaveCancellation(...)` - Notify about cancellation
+- `notifyHrRolesAboutLeaveRequestChange(...)` - Notify HR/Admin that a pending request's dates or type changed and their approval was reset
 - `notifyAdminAboutHrApproval(...)` - Notify Admin when HR approves
 - `notifyHrAboutAdminApproval(...)` - Notify HR when Admin approves
 - `notifyLeaveRequestFullyApproved(...)` - Notify employee when fully approved

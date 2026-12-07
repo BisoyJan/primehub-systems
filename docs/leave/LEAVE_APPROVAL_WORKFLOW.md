@@ -210,6 +210,10 @@ if ($leaveRequest->isFullyApproved()) {
 
 **Guard:** If TL approval is required but not yet given, `approve()` returns an error — Admin/HR cannot skip Stage 1.
 
+**Editing a pending request after approval:** once HR or Admin has approved, the employee can no longer edit their own request (`LeaveRequestPolicy@update`); TL approval alone does not lock it. HR, Admin and Super Admin can still edit it (`LeaveRequestController@update`): changing the dates or leave type deletes its pre-assigned per-day statuses and clears any HR/Admin approval (`hr_approved_*`, `admin_approved_*`), since both were given for the old period. TL approval is kept. HR, Admin and Super Admin are notified to review again. Edits that leave the dates and type unchanged keep everything.
+
+**Per-day statuses always stay inside the leave period:** paths that shorten or move an approved leave (`updateApproved`, `adjustForWorkDay`, `AttendanceController@adjustLeaveForWorkDay`) call `LeaveRequest::pruneDaysOutsidePeriod()`.
+
 **Credit Deduction Algorithm:**
 ```php
 // LeaveCreditService@deductCredits
@@ -467,6 +471,8 @@ Result: Error - "Cannot cancel this leave request"
 | TL Approve / Reject | ❌ | ✅ (own campaign) | ❌ | ❌ | ❌ |
 | Admin Approve / Deny | ❌ | ❌ | ✅ | ❌ | ✅ |
 | HR Approve / Deny | ❌ | ❌ | ❌ | ✅ | ✅ |
+| Edit Pending (before HR/Admin approval) | ✅ | ❌ | ✅ | ✅ | ✅ |
+| Edit Pending (after HR/Admin approval) | ❌ | ❌ | ✅ | ✅ | ✅ |
 | Cancel Pending | ✅ | ❌ | ❌ | ❌ | ❌ |
 | Cancel Approved (Future) | ✅ | ❌ | ❌ | ❌ | ❌ |
 | Cancel Approved (Past) | ❌ | ❌ | ❌ | ❌ | ❌ |

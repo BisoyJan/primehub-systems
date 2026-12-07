@@ -1273,12 +1273,14 @@ export default function Index({
                                                                             )}
                                                                         {request.status ===
                                                                             'pending' &&
-                                                                            (auth
+                                                                            ((auth
                                                                                 .user
                                                                                 .id ===
                                                                                 request
                                                                                     .user
-                                                                                    .id ||
+                                                                                    .id &&
+                                                                                !request.hr_approved_at &&
+                                                                                !request.admin_approved_at) ||
                                                                                 can(
                                                                                     'leave.edit',
                                                                                 )) && (
@@ -1611,8 +1613,10 @@ export default function Index({
                                                     </Link>
                                                 )}
                                             {request.status === 'pending' &&
-                                                (auth.user.id ===
-                                                    request.user.id ||
+                                                ((auth.user.id ===
+                                                    request.user.id &&
+                                                    !request.hr_approved_at &&
+                                                    !request.admin_approved_at) ||
                                                     can('leave.edit')) && (
                                                     <Link
                                                         href={

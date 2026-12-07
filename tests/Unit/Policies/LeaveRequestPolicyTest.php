@@ -97,6 +97,24 @@ class LeaveRequestPolicyTest extends TestCase
     }
 
     #[Test]
+    public function owner_can_update_own_pending_request_until_hr_or_admin_approves(): void
+    {
+        $agent = User::factory()->create(['role' => 'Agent']);
+        $hr = User::factory()->create(['role' => 'HR']);
+        $admin = User::factory()->create(['role' => 'Admin']);
+
+        $tlApproved = LeaveRequest::factory()->tlApproved()->create(['user_id' => $agent->id]);
+        $hrApproved = LeaveRequest::factory()->hrApproved($hr)->create(['user_id' => $agent->id]);
+        $adminApproved = LeaveRequest::factory()->adminApproved($admin)->create(['user_id' => $agent->id]);
+
+        $this->assertTrue($this->policy->update($agent, $tlApproved));
+        $this->assertFalse($this->policy->update($agent, $hrApproved));
+        $this->assertFalse($this->policy->update($agent, $adminApproved));
+        $this->assertTrue($this->policy->update($hr, $hrApproved));
+        $this->assertTrue($this->policy->update($admin, $hrApproved));
+    }
+
+    #[Test]
     public function admin_can_approve_leave_requests(): void
     {
         $admin = User::factory()->create(['role' => 'Admin']);

@@ -1420,6 +1420,13 @@ class LeaveRequestController extends Controller
             return back()->withErrors(['validation' => $validation['errors']])->withInput();
         }
 
+        // Per-day statuses and HR/Admin approvals were given for the old dates and
+        // leave type, so a change to either invalidates them. TL approval is kept.
+        $periodChanged = $request->leave_type !== $leaveRequest->leave_type
+            || ! $startDate->isSameDay($leaveRequest->start_date)
+            || ! $endDate->isSameDay($leaveRequest->end_date);
+        $approvalsReset = $periodChanged && ($leaveRequest->isHrApproved() || $leaveRequest->isAdminApproved());
+
         DB::beginTransaction();
         try {
             $documentsEnabled = in_array($request->leave_type, LeaveRequest::DOCUMENT_UPLOAD_LEAVE_TYPES);
@@ -1440,7 +1447,22 @@ class LeaveRequestController extends Controller
                 'attendance_points_at_request' => $attendancePoints,
             ];
 
+            if ($approvalsReset) {
+                $updateData += [
+                    'hr_approved_by' => null,
+                    'hr_approved_at' => null,
+                    'hr_review_notes' => null,
+                    'admin_approved_by' => null,
+                    'admin_approved_at' => null,
+                    'admin_review_notes' => null,
+                ];
+            }
+
             $leaveRequest->update($updateData);
+
+            if ($periodChanged) {
+                $leaveRequest->days()->delete();
+            }
 
             // For SPL: update per-day records with is_half_day settings
             if ($request->leave_type === 'SPL' && $request->has('spl_day_settings') && is_array($request->input('spl_day_settings'))) {
@@ -1455,10 +1477,20 @@ class LeaveRequestController extends Controller
                 }
             }
 
+            if ($approvalsReset) {
+                $this->notificationService->notifyHrRolesAboutLeaveRequestChange(
+                    $targetUser->name,
+                    $request->leave_type,
+                    $startDate->format('Y-m-d'),
+                    $endDate->format('Y-m-d'),
+                    $leaveRequest->id
+                );
+            }
+
             DB::commit();
 
             return redirect()->route('leave-requests.show', $leaveRequest)
-                ->with('success', 'Leave request updated successfully.');
+                ->with('success', 'Leave request updated successfully.'.($approvalsReset ? ' HR/Admin approval was reset because the dates or leave type changed.' : ''));
         } catch (\Exception $e) {
             DB::rollBack();
 
@@ -1697,6 +1729,10 @@ class LeaveRequestController extends Controller
             }
 
             $leaveRequest->update($updateData);
+
+            if ($datesChanging) {
+                $leaveRequest->pruneDaysOutsidePeriod();
+            }
 
             // 4. Rebuild attendance only when dates/type changed; otherwise keep per-day SL statuses
             if ($changesAttendance && $leaveRequest->leave_type === 'LOA') {
@@ -3256,6 +3292,8 @@ class LeaveRequestController extends Controller
                 'date_modified_at' => now(),
                 'date_modification_reason' => $adjustmentNote,
             ]);
+
+            $leaveRequest->pruneDaysOutsidePeriod();
 
             // Rollback attendance records for removed leave days (out of new range)
             $removedAttendances = Attendance::where('leave_request_id', $leaveRequest->id)

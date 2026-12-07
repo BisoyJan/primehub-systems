@@ -261,6 +261,20 @@ class LeaveRequest extends Model
     }
 
     /**
+     * Delete per-day status rows dated outside the request's current period,
+     * e.g. after its dates were shortened or moved.
+     */
+    public function pruneDaysOutsidePeriod(): void
+    {
+        $this->days()
+            ->where(function ($query) {
+                $query->whereDate('date', '<', $this->start_date)
+                    ->orWhereDate('date', '>', $this->end_date);
+            })
+            ->delete();
+    }
+
+    /**
      * Get the uploaded supporting documents for this leave request.
      */
     public function documents(): HasMany

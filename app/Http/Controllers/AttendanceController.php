@@ -1841,6 +1841,11 @@ class AttendanceController extends Controller
                         $leaveEnd->format('Y-m-d'),
                     ])
                     ->update(['leave_request_id' => $splitLeaveRequest->id]);
+
+                // Per-day statuses for the post-work segment follow it to the sibling leave
+                LeaveRequestDay::where('leave_request_id', $leaveRequest->id)
+                    ->whereDate('date', '>=', $segmentAfterStart)
+                    ->update(['leave_request_id' => $splitLeaveRequest->id]);
             }
 
             // Calculate new leave days
@@ -1915,6 +1920,8 @@ class AttendanceController extends Controller
                     '. Leave dates changed from '.$leaveStart->format('M d').'-'.$leaveEnd->format('M d, Y').
                     ' to '.$newStart->format('M d').'-'.$newEnd->format('M d, Y').'.',
             ]);
+
+            $leaveRequest->pruneDaysOutsidePeriod();
 
             // Update other attendance records that are now outside the adjusted leave dates
             // Clear leave_request_id and set status to needs_manual_review for dates > newEnd

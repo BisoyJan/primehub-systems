@@ -80,18 +80,17 @@ class LeaveRequestPolicy
             return false;
         }
 
-        // Users can update their own pending requests
-        if ($leaveRequest->user_id === $user->id) {
-            return true;
-        }
-
         // HR with edit permission can update any pending request
         if ($this->permissionService->userHasPermission($user, 'leave.edit') &&
             $user->role === 'HR') {
             return true;
         }
 
-        return false;
+        // Users can update their own pending requests until HR or Admin has approved;
+        // after that only HR/Admin can change it, so the approval is not bypassed.
+        return $leaveRequest->user_id === $user->id
+            && ! $leaveRequest->isHrApproved()
+            && ! $leaveRequest->isAdminApproved();
     }
 
     /**
