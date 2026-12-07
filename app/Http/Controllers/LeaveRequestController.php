@@ -23,6 +23,7 @@ use App\Services\NotificationService;
 use App\Services\PermissionService;
 use App\Services\SplCreditService;
 use Carbon\Carbon;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
@@ -66,6 +67,38 @@ class LeaveRequestController extends Controller
     private function isLeaveDay(Carbon $date, bool $allowsWeekends): bool
     {
         return $allowsWeekends || $date->isWeekday();
+    }
+
+    private function activeLeaveRequests(int $userId, ?int $exceptId = null): Builder
+    {
+        return LeaveRequest::query()->forUser($userId)
+            ->whereIn('status', ['pending', 'approved'])
+            ->when($exceptId !== null, fn (Builder $query) => $query->whereKeyNot($exceptId))
+            ->orderBy('start_date')->orderBy('id');
+    }
+
+    private function dateConflictMessage(LeaveRequest $leave): string
+    {
+        $dates = $leave->start_date->format('M j, Y').' to '.$leave->end_date->format('M j, Y');
+        $nextStep = $leave->status === 'pending'
+            ? 'Choose different dates, or edit or cancel the pending request.'
+            : 'Choose different dates.';
+
+        return "These dates overlap with {$leave->status} {$leave->leave_type} request #{$leave->id} ({$dates}). {$nextStep}";
+    }
+
+    private function existingLeaveRequestsForForm(int $userId, ?int $exceptId = null): Collection
+    {
+        return $this->activeLeaveRequests($userId, $exceptId)
+            ->get(['id', 'leave_type', 'start_date', 'end_date', 'status'])
+            ->map(fn (LeaveRequest $leave) => [
+                'id' => $leave->id,
+                'leave_type' => $leave->leave_type,
+                'start_date' => $leave->start_date->toDateString(),
+                'end_date' => $leave->end_date->toDateString(),
+                'status' => $leave->status,
+                'conflict_message' => $this->dateConflictMessage($leave),
+            ]);
     }
 
     /**
@@ -584,20 +617,6 @@ class LeaveRequestController extends Controller
         // Check if user can override short notice (Admin/Super Admin only)
         $canOverrideShortNotice = in_array($user->role, ['Super Admin', 'Admin']);
 
-        // Get existing pending/approved leave requests for overlap validation
-        $existingLeaveRequests = LeaveRequest::where('user_id', $targetUser->id)
-            ->whereIn('status', ['pending', 'approved'])
-            ->get(['id', 'leave_type', 'start_date', 'end_date', 'status'])
-            ->map(function ($req) {
-                return [
-                    'id' => $req->id,
-                    'leave_type' => $req->leave_type,
-                    'start_date' => $req->start_date->format('Y-m-d'),
-                    'end_date' => $req->end_date->format('Y-m-d'),
-                    'status' => $req->status,
-                ];
-            });
-
         return Inertia::render('FormRequest/Leave/Create', [
             'creditsSummary' => $creditsSummary,
             'attendancePoints' => $attendancePoints,
@@ -613,7 +632,7 @@ class LeaveRequestController extends Controller
             'employees' => $employees,
             'selectedEmployeeId' => $targetUser->id,
             'canOverrideShortNotice' => $canOverrideShortNotice,
-            'existingLeaveRequests' => $existingLeaveRequests,
+            'existingLeaveRequests' => $this->existingLeaveRequestsForForm($targetUser->id),
             'splCreditsSummary' => $targetUser->is_solo_parent ? $this->splCreditService->getSummary($targetUser) : null,
             'isSoloParent' => (bool) $targetUser->is_solo_parent,
         ]);
@@ -642,41 +661,15 @@ class LeaveRequestController extends Controller
             }
         }
 
-        // Check if user has a duplicate pending leave request
-        // (same dates, same leave type, same person)
-        $hasDuplicateRequest = LeaveRequest::where('user_id', $targetUser->id)
-            ->where('status', 'pending')
-            ->where('leave_type', $request->leave_type)
-            ->where('start_date', $request->start_date)
-            ->where('end_date', $request->end_date)
-            ->exists();
-
-        if ($hasDuplicateRequest) {
-            return back()->withErrors(['error' => 'You already have a pending leave request with the same dates and leave type. Please edit or cancel the existing request instead.'])->withInput();
-        }
-
-        // Check for overlapping dates with existing pending or approved leave requests
         $startDate = Carbon::parse($request->start_date);
         $endDate = Carbon::parse($request->end_date);
 
-        $overlappingRequest = LeaveRequest::where('user_id', $targetUser->id)
-            ->whereIn('status', ['pending', 'approved'])
-            ->where(function ($query) use ($startDate, $endDate) {
-                // Check if any existing request overlaps with the new date range
-                $query->where(function ($q) use ($startDate, $endDate) {
-                    // New request starts during existing request
-                    $q->where('start_date', '<=', $endDate)
-                        ->where('end_date', '>=', $startDate);
-                });
-            })
+        $overlappingRequest = $this->activeLeaveRequests($targetUser->id)
+            ->where('start_date', '<=', $endDate)->where('end_date', '>=', $startDate)
             ->first();
 
         if ($overlappingRequest) {
-            $existingStart = Carbon::parse($overlappingRequest->start_date)->format('M d, Y');
-            $existingEnd = Carbon::parse($overlappingRequest->end_date)->format('M d, Y');
-            $status = ucfirst($overlappingRequest->status);
-
-            return back()->withErrors(['error' => "The selected dates overlap with an existing {$status} leave request ({$overlappingRequest->leave_type}: {$existingStart} to {$existingEnd}). Please choose different dates."])->withInput();
+            return back()->withErrors(['end_date' => $this->dateConflictMessage($overlappingRequest)])->withInput();
         }
 
         // Calculate days
@@ -1287,21 +1280,6 @@ class LeaveRequestController extends Controller
             $leaveRequestData['original_end_date'] = $leaveRequest->original_end_date->format('Y-m-d');
         }
 
-        // Get existing pending/approved leave requests for overlap validation (exclude current request)
-        $existingLeaveRequests = LeaveRequest::where('user_id', $targetUser->id)
-            ->whereIn('status', ['pending', 'approved'])
-            ->where('id', '!=', $leaveRequest->id)
-            ->get(['id', 'leave_type', 'start_date', 'end_date', 'status'])
-            ->map(function ($req) {
-                return [
-                    'id' => $req->id,
-                    'leave_type' => $req->leave_type,
-                    'start_date' => $req->start_date->format('Y-m-d'),
-                    'end_date' => $req->end_date->format('Y-m-d'),
-                    'status' => $req->status,
-                ];
-            });
-
         // Load existing SPL day settings if this is an SPL leave request
         $splDaySettings = [];
         if ($leaveRequest->leave_type === 'SPL') {
@@ -1350,7 +1328,7 @@ class LeaveRequestController extends Controller
             'isSuperAdmin' => $isSuperAdmin,
             'isApprovedLeave' => $isApprovedLeave,
             'canOverrideShortNotice' => $canOverrideShortNotice,
-            'existingLeaveRequests' => $existingLeaveRequests,
+            'existingLeaveRequests' => $this->existingLeaveRequestsForForm($targetUser->id, $leaveRequest->id),
             'splDaySettings' => $splDaySettings,
             'loaDayStatuses' => $loaDayStatuses,
             'loaDeniedDates' => $loaDeniedDates,
@@ -1384,21 +1362,12 @@ class LeaveRequestController extends Controller
         $startDate = Carbon::parse($request->start_date);
         $endDate = Carbon::parse($request->end_date);
 
-        $overlappingRequest = LeaveRequest::where('user_id', $leaveRequest->user_id)
-            ->where('id', '!=', $leaveRequest->id)
-            ->whereIn('status', ['pending', 'approved'])
-            ->where(function ($query) use ($startDate, $endDate) {
-                $query->where('start_date', '<=', $endDate)
-                    ->where('end_date', '>=', $startDate);
-            })
+        $overlappingRequest = $this->activeLeaveRequests($leaveRequest->user_id, $leaveRequest->id)
+            ->where('start_date', '<=', $endDate)->where('end_date', '>=', $startDate)
             ->first();
 
         if ($overlappingRequest) {
-            $existingStart = Carbon::parse($overlappingRequest->start_date)->format('M d, Y');
-            $existingEnd = Carbon::parse($overlappingRequest->end_date)->format('M d, Y');
-            $status = ucfirst($overlappingRequest->status);
-
-            return back()->withErrors(['error' => "The selected dates overlap with an existing {$status} leave request ({$overlappingRequest->leave_type}: {$existingStart} to {$existingEnd}). Please choose different dates."])->withInput();
+            return back()->withErrors(['end_date' => $this->dateConflictMessage($overlappingRequest)])->withInput();
         }
 
         // For non-admins, only pending requests can be edited

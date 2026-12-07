@@ -12,6 +12,13 @@ The Leave Request system implements comprehensive business rules and validation 
 
 Provides immediate feedback to users before form submission.
 
+On the create and edit forms, an overlap with the same employee's pending or
+approved leave appears under **End Date**. The message identifies the existing
+request by status, leave type, request number, and date range. Select the request
+number to open its details in a new tab without leaving the form. Sharing even one
+date counts. Denied and cancelled requests do not reserve dates.
+The server checks again when filing a request or editing a pending request.
+
 ```typescript
 useEffect(() => {
     const warnings: string[] = [];

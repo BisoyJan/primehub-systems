@@ -37,6 +37,7 @@ export interface ExistingLeaveRequest {
     start_date: string;
     end_date: string;
     status: string;
+    conflict_message: string;
 }
 
 export interface CampaignOption {
@@ -63,6 +64,17 @@ export interface DateSuggestion {
 }
 
 // ─── Pure Date Helpers ──────────────────────────────────────────────
+
+export function getLeaveDateConflict(
+    requests: ExistingLeaveRequest[],
+    start: string,
+    end: string,
+): string | undefined {
+    if (!start || !end || end < start) return undefined;
+    return requests.find(
+        (leave) => start <= leave.end_date && end >= leave.start_date,
+    )?.conflict_message;
+}
 
 /** Check if a date string falls on a weekend (Saturday or Sunday) */
 export function isWeekend(dateString: string): boolean {

@@ -1,3 +1,4 @@
+import { LeaveDateError } from '@/components/leave/LeaveDateError';
 import { LeaveDocumentsUpload } from '@/components/leave/LeaveDocumentsUpload';
 import {
     Accordion,
@@ -45,6 +46,7 @@ import {
     type CreditsSummary,
     type ExistingLeaveRequest,
     getDayName,
+    getLeaveDateConflict,
     getMlMaxEndDate,
     getSplMaxEndDate,
     getSplMinDate,
@@ -155,23 +157,38 @@ export default function Edit({
     loaDeniedDates = [],
     loaAvailableCredits = 0,
 }: Props) {
-    const { data, setData, post, processing, errors, progress, transform } =
-        useForm({
-            leave_type: leaveRequest.leave_type,
-            start_date: leaveRequest.start_date,
-            end_date: leaveRequest.end_date,
-            reason: leaveRequest.reason,
-            campaign_department: leaveRequest.campaign_department,
-            medical_cert_submitted: leaveRequest.medical_cert_submitted,
-            medical_cert_files: [] as File[],
-            removed_documents: [] as number[],
-            date_modification_reason: '',
-            spl_day_settings: splDaySettings as {
-                date: string;
-                is_half_day: boolean;
-            }[],
-            _method: 'PUT', // For method spoofing
-        });
+    const {
+        data,
+        setData,
+        post,
+        processing,
+        errors,
+        clearErrors,
+        progress,
+        transform,
+    } = useForm({
+        leave_type: leaveRequest.leave_type,
+        start_date: leaveRequest.start_date,
+        end_date: leaveRequest.end_date,
+        reason: leaveRequest.reason,
+        campaign_department: leaveRequest.campaign_department,
+        medical_cert_submitted: leaveRequest.medical_cert_submitted,
+        medical_cert_files: [] as File[],
+        removed_documents: [] as number[],
+        date_modification_reason: '',
+        spl_day_settings: splDaySettings as {
+            date: string;
+            is_half_day: boolean;
+        }[],
+        _method: 'PUT', // For method spoofing
+    });
+    const endDateError =
+        errors.end_date ||
+        getLeaveDateConflict(
+            existingLeaveRequests,
+            data.start_date,
+            data.end_date,
+        );
 
     const [calculatedDays, setCalculatedDays] = useState<number>(
         leaveRequest.days_requested,
@@ -297,6 +314,7 @@ export default function Edit({
 
     // Handle start date change with weekend validation
     const handleStartDateChange = (value: string) => {
+        clearErrors('end_date');
         if (!selectedCampaignAllowsWeekends && isWeekend(value)) {
             setWeekendError((prev) => ({
                 ...prev,
@@ -326,6 +344,7 @@ export default function Edit({
 
     // Handle end date change with weekend validation
     const handleEndDateChange = (value: string) => {
+        clearErrors('end_date');
         if (!selectedCampaignAllowsWeekends && isWeekend(value)) {
             setWeekendError((prev) => ({
                 ...prev,
@@ -538,45 +557,6 @@ export default function Edit({
             }
         }
 
-        // Check for overlapping dates with existing pending/approved leave requests
-        if (
-            data.start_date &&
-            data.end_date &&
-            existingLeaveRequests.length > 0
-        ) {
-            const newStart = parseISO(data.start_date);
-            const newEnd = parseISO(data.end_date);
-            newStart.setHours(0, 0, 0, 0);
-            newEnd.setHours(0, 0, 0, 0);
-
-            for (const existing of existingLeaveRequests) {
-                const existingStart = parseISO(existing.start_date);
-                const existingEnd = parseISO(existing.end_date);
-                existingStart.setHours(0, 0, 0, 0);
-                existingEnd.setHours(0, 0, 0, 0);
-
-                // Check if dates overlap
-                if (newStart <= existingEnd && newEnd >= existingStart) {
-                    const startStr = format(existingStart, 'MMM d, yyyy');
-                    const endStr = format(existingEnd, 'MMM d, yyyy');
-                    const status =
-                        existing.status.charAt(0).toUpperCase() +
-                        existing.status.slice(1);
-                    warnings.push(
-                        <>
-                            Selected dates overlap with an existing{' '}
-                            <strong>
-                                {status} {existing.leave_type}
-                            </strong>{' '}
-                            request (<strong>{startStr}</strong> to{' '}
-                            <strong>{endStr}</strong>).
-                        </>,
-                    );
-                    break; // Only show one overlap warning
-                }
-            }
-        }
-
         setValidationWarnings(warnings);
         setCreditError(newCreditError);
     }, [
@@ -589,7 +569,6 @@ export default function Edit({
         nextEligibleLeaveDate,
         calculatedDays,
         twoWeeksFromNow,
-        existingLeaveRequests,
         leaveRequest.days_requested,
         requiresCredits,
         calculateFutureCredits,
@@ -730,7 +709,7 @@ export default function Edit({
                     });
                 } else {
                     toast.error('Failed to update leave request', {
-                        description: 'Please try again.',
+                        description: errors.end_date || 'Please try again.',
                     });
                 }
             },
@@ -2142,7 +2121,7 @@ export default function Edit({
                                         }
                                         placeholder="Select end date"
                                         className={
-                                            weekendError.end
+                                            weekendError.end || endDateError
                                                 ? 'border-red-500'
                                                 : ''
                                         }
@@ -2173,10 +2152,10 @@ export default function Edit({
                                             {weekendError.end}
                                         </p>
                                     )}
-                                    {errors.end_date && (
-                                        <p className="text-sm text-red-500">
-                                            {errors.end_date}
-                                        </p>
+                                    {endDateError && (
+                                        <LeaveDateError
+                                            message={endDateError}
+                                        />
                                     )}
                                     {data.leave_type === 'SPL' ? (
                                         <p className="text-xs text-muted-foreground">

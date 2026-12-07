@@ -17,6 +17,7 @@ use Illuminate\Foundation\Http\Middleware\ValidateCsrfToken;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Mail;
 use PHPUnit\Framework\Attributes\Test;
+use PHPUnit\Framework\Attributes\TestWith;
 use Tests\TestCase;
 
 class LeaveRequestControllerTest extends TestCase
@@ -212,7 +213,7 @@ class LeaveRequestControllerTest extends TestCase
         $startDate = now()->addWeeks(3)->startOfWeek()->format('Y-m-d');
         $endDate = now()->addWeeks(3)->startOfWeek()->addDay()->format('Y-m-d');
 
-        LeaveRequest::factory()->create([
+        $pending = LeaveRequest::factory()->create([
             'user_id' => $user->id,
             'status' => 'pending',
             'leave_type' => 'VL',
@@ -228,7 +229,52 @@ class LeaveRequestControllerTest extends TestCase
             'campaign_department' => 'Tech',
         ]);
 
-        $response->assertSessionHasErrors('error');
+        $response->assertSessionHasErrors([
+            'end_date' => "These dates overlap with pending VL request #{$pending->id} ({$pending->start_date->format('M j, Y')} to {$pending->end_date->format('M j, Y')}). Choose different dates, or edit or cancel the pending request.",
+        ]);
+        $this->assertDatabaseCount('leave_requests', 1);
+    }
+
+    #[Test]
+    #[TestWith(['approved'])]
+    #[TestWith(['pending'])]
+    public function overlapping_leave_is_identified_on_the_form_and_rejected_on_submit(string $status): void
+    {
+        $user = $this->createAgentWithSchedule(['hired_date' => now()->subYear()]);
+        $dates = ['start_date' => '2026-10-01', 'end_date' => '2026-12-01'];
+        $existing = LeaveRequest::factory()->for($user)->create($dates + ['status' => $status, 'leave_type' => 'LOA']);
+        LeaveRequest::factory()->for($user)->denied()->create($dates);
+        LeaveRequest::factory()->for($user)->cancelled()->create($dates);
+        LeaveRequest::factory()->approved()->create($dates);
+
+        $message = "These dates overlap with {$status} LOA request #{$existing->id} (Oct 1, 2026 to Dec 1, 2026). ".($status === 'approved'
+            ? 'Choose different dates.'
+            : 'Choose different dates, or edit or cancel the pending request.');
+        $this->actingAs($user)->get(route('leave-requests.create'))
+            ->assertInertia(fn ($page) => $page->has('existingLeaveRequests', 1)
+                ->where('existingLeaveRequests.0.conflict_message', $message));
+
+        $input = [
+            'leave_type' => 'UPTO',
+            'start_date' => '2026-12-01',
+            'end_date' => '2026-12-02',
+            'reason' => 'Personal leave for testing',
+            'campaign_department' => 'Tech',
+        ];
+        $this->post(route('leave-requests.store'), $input)
+            ->assertSessionHasErrors(['end_date' => $message]);
+        $this->assertDatabaseCount('leave_requests', 4);
+
+        $editing = LeaveRequest::factory()->for($user)->pending()->create([
+            'start_date' => '2026-12-08',
+            'end_date' => '2026-12-09',
+        ]);
+        $this->get(route('leave-requests.edit', $editing))
+            ->assertInertia(fn ($page) => $page->has('existingLeaveRequests', 1)
+                ->where('existingLeaveRequests.0.conflict_message', $message));
+        $this->put(route('leave-requests.update', $editing), $input)
+            ->assertSessionHasErrors(['end_date' => $message]);
+        $this->assertSame('2026-12-08', $editing->fresh()->start_date->toDateString());
     }
 
     #[Test]

@@ -1,3 +1,4 @@
+import { LeaveDateError } from '@/components/leave/LeaveDateError';
 import { LeaveDocumentsUpload } from '@/components/leave/LeaveDocumentsUpload';
 import {
     Accordion,
@@ -57,6 +58,7 @@ import {
     type CreditsSummary,
     type ExistingLeaveRequest,
     getDayName,
+    getLeaveDateConflict,
     getMlMaxEndDate,
     getSplMaxEndDate,
     getSplMinDate,
@@ -130,18 +132,26 @@ export default function Create({
     selectedEmployeeId,
     existingLeaveRequests = [],
 }: Props) {
-    const { data, setData, post, processing, errors, progress } = useForm({
-        employee_id: selectedEmployeeId,
-        leave_type: '',
-        start_date: '',
-        end_date: '',
-        reason: '',
-        campaign_department: selectedCampaign || '',
-        medical_cert_submitted: false,
-        medical_cert_files: [] as File[],
-        sl_with_undertime: false,
-        spl_day_settings: [] as { date: string; is_half_day: boolean }[],
-    });
+    const { data, setData, post, processing, errors, clearErrors, progress } =
+        useForm({
+            employee_id: selectedEmployeeId,
+            leave_type: '',
+            start_date: '',
+            end_date: '',
+            reason: '',
+            campaign_department: selectedCampaign || '',
+            medical_cert_submitted: false,
+            medical_cert_files: [] as File[],
+            sl_with_undertime: false,
+            spl_day_settings: [] as { date: string; is_half_day: boolean }[],
+        });
+    const endDateError =
+        errors.end_date ||
+        getLeaveDateConflict(
+            existingLeaveRequests,
+            data.start_date,
+            data.end_date,
+        );
 
     const [selectedEmployee, setSelectedEmployee] =
         useState<number>(selectedEmployeeId);
@@ -188,6 +198,7 @@ export default function Create({
 
     // Handle start date change with weekend validation
     const handleStartDateChange = (value: string) => {
+        clearErrors('end_date');
         if (!selectedCampaignAllowsWeekends && isWeekend(value)) {
             setWeekendError((prev) => ({
                 ...prev,
@@ -217,6 +228,7 @@ export default function Create({
 
     // Handle end date change with weekend validation
     const handleEndDateChange = (value: string) => {
+        clearErrors('end_date');
         if (!selectedCampaignAllowsWeekends && isWeekend(value)) {
             setWeekendError((prev) => ({
                 ...prev,
@@ -471,45 +483,6 @@ export default function Create({
             }
         }
 
-        // Check for overlapping dates with existing pending/approved leave requests
-        if (
-            data.start_date &&
-            data.end_date &&
-            existingLeaveRequests.length > 0
-        ) {
-            const newStart = parseISO(data.start_date);
-            const newEnd = parseISO(data.end_date);
-            newStart.setHours(0, 0, 0, 0);
-            newEnd.setHours(0, 0, 0, 0);
-
-            for (const existing of existingLeaveRequests) {
-                const existingStart = parseISO(existing.start_date);
-                const existingEnd = parseISO(existing.end_date);
-                existingStart.setHours(0, 0, 0, 0);
-                existingEnd.setHours(0, 0, 0, 0);
-
-                // Check if dates overlap
-                if (newStart <= existingEnd && newEnd >= existingStart) {
-                    const startStr = format(existingStart, 'MMM d, yyyy');
-                    const endStr = format(existingEnd, 'MMM d, yyyy');
-                    const status =
-                        existing.status.charAt(0).toUpperCase() +
-                        existing.status.slice(1);
-                    warnings.push(
-                        <>
-                            Selected dates overlap with an existing{' '}
-                            <strong>
-                                {status} {existing.leave_type}
-                            </strong>{' '}
-                            request (<strong>{startStr}</strong> to{' '}
-                            <strong>{endStr}</strong>).
-                        </>,
-                    );
-                    break; // Only show one overlap warning
-                }
-            }
-        }
-
         setValidationWarnings(warnings);
         setVlCreditWarning(newVlCreditWarning);
     }, [
@@ -521,7 +494,6 @@ export default function Create({
         hasRecentAbsence,
         nextEligibleLeaveDate,
         calculatedDays,
-        existingLeaveRequests,
         twoWeeksFromNow,
         calculateFutureCredits,
     ]);
@@ -653,7 +625,7 @@ export default function Create({
                     });
                 } else {
                     toast.error('Failed to submit leave request', {
-                        description: 'Please try again.',
+                        description: errors.end_date || 'Please try again.',
                     });
                 }
             },
@@ -2175,7 +2147,7 @@ export default function Create({
                                         }
                                         placeholder="Select end date"
                                         className={
-                                            weekendError.end
+                                            weekendError.end || endDateError
                                                 ? 'border-red-500'
                                                 : ''
                                         }
@@ -2203,10 +2175,10 @@ export default function Create({
                                             {weekendError.end}
                                         </p>
                                     )}
-                                    {errors.end_date && (
-                                        <p className="text-sm text-red-500">
-                                            {errors.end_date}
-                                        </p>
+                                    {endDateError && (
+                                        <LeaveDateError
+                                            message={endDateError}
+                                        />
                                     )}
                                     {data.leave_type === 'SPL' ? (
                                         <p className="text-xs text-muted-foreground">
