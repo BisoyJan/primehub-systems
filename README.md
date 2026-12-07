@@ -4,6 +4,35 @@ A comprehensive full-stack Laravel + React (TypeScript) application for IT asset
 
 ## Features
 
+### Knowledge Base
+- **Internal articles** - Search published FAQs, how-to guides, troubleshooting,
+  and documentation by title, summary, content, category, type, and tags.
+- **Rich text authoring** - The same formatting toolbar as coaching logs
+  (bold, lists, colors, sizes, spacing), sanitized on the server, plus private
+  image and document attachments (10 files per revision, up to 10 MB each).
+  Images and PDFs preview in a modal on the article page.
+- **Reviewed publishing** - HR and Team Leads can submit their own articles;
+  Admin, Super Admin, and IT can approve, including their own work.
+  Published content stays live while a replacement is drafted or reviewed.
+- **History and bookmarks** - Restore saved revisions as drafts, bookmark
+  published articles, and archive/unarchive without losing history or files.
+- **In-app notifications only** - Submission and review notices honor user
+  preferences; Knowledge Base actions never send email.
+
+Knowledge Base uses the existing login, approval, verification, and schedule
+setup requirements. Admin, Super Admin, and IT may edit all articles, manage
+categories and tags, and archive. Referenced labels are deactivated, not
+deleted.
+
+**Deployment:** apply the Knowledge Base migration with the normal migration
+workflow, regenerate Wayfinder with `--with-form`, and build frontend assets.
+Private files use the local disk; keep its storage directory persistent and
+backed up alongside the database. History has no automatic retention purge.
+Ensure PHP `upload_max_filesize` is at least `10M`, `max_file_uploads` at least
+`10`, and `post_max_size` plus the web-server body limit allow more than `100M`
+for a full upload batch and form overhead. Do not expose private uploads through
+a public storage symlink.
+
 ### 🖥️ IT Asset Management
 - **PC Specifications** - Full hardware inventory tracking (RAM, Disk, Processor, Monitor)
 - **Station Management** - Track workstations with assigned PCs across sites and campaigns

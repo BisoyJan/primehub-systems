@@ -24,6 +24,11 @@ use App\Http\Controllers\EmployeeScheduleController;
 use App\Http\Controllers\FormRequestRetentionPolicyController;
 use App\Http\Controllers\GbroAnomalyLogController;
 use App\Http\Controllers\ItConcernController;
+use App\Http\Controllers\KnowledgeBaseArticleController;
+use App\Http\Controllers\KnowledgeBaseAttachmentController;
+use App\Http\Controllers\KnowledgeBaseBookmarkController;
+use App\Http\Controllers\KnowledgeBaseReviewController;
+use App\Http\Controllers\KnowledgeBaseTaxonomyController;
 use App\Http\Controllers\LeaveCreditController;
 use App\Http\Controllers\LeaveRequestController;
 use App\Http\Controllers\MedicationRequestController;
@@ -65,6 +70,37 @@ Route::middleware(['auth', 'verified'])->group(function () {
 });
 
 Route::middleware(['auth', 'verified', 'approved'])->group(function () {
+    Route::prefix('knowledge-base')->name('knowledge-base.')->middleware('permission:knowledge_base.view')->group(function () {
+        $articles = KnowledgeBaseArticleController::class;
+        $reviews = KnowledgeBaseReviewController::class;
+        $taxonomy = KnowledgeBaseTaxonomyController::class;
+        $bookmarks = KnowledgeBaseBookmarkController::class;
+        Route::get('/', [$articles, 'index'])->name('index');
+        Route::get('manage', [$articles, 'manage'])->name('manage');
+        Route::get('review', [$articles, 'reviewQueue'])->name('review');
+        Route::get('create', [$articles, 'create'])->name('create');
+        Route::post('/', [$articles, 'store'])->name('store');
+        Route::get('taxonomy', [$taxonomy, 'index'])->name('taxonomy.index');
+        Route::post('taxonomy/{kind}', [$taxonomy, 'store'])->whereIn('kind', ['categories', 'tags'])->name('taxonomy.store');
+        Route::put('taxonomy/{kind}/{id}', [$taxonomy, 'update'])->whereIn('kind', ['categories', 'tags'])->whereNumber('id')->name('taxonomy.update');
+        Route::get('articles/{article}', [$articles, 'show'])->name('show');
+        Route::get('articles/{article}/edit', [$articles, 'edit'])->name('edit');
+        Route::put('articles/{article}', [$articles, 'update'])->name('update');
+        Route::get('articles/{article}/history', [$articles, 'history'])->name('history');
+        Route::get('articles/{article}/revisions/{revision}', [$articles, 'revision'])->name('revisions.show');
+        Route::post('articles/{article}/revisions/{revision}/restore', [$articles, 'restore'])->name('revisions.restore');
+        Route::post('articles/{article}/archive', [$articles, 'archive'])->name('archive');
+        Route::post('articles/{article}/unarchive', [$articles, 'unarchive'])->name('unarchive');
+        Route::post('articles/{article}/submit', [$reviews, 'submit'])->name('submit');
+        Route::post('articles/{article}/publish', [$reviews, 'publish'])->name('publish');
+        Route::post('articles/{article}/approve', [$reviews, 'approve'])->name('approve');
+        Route::post('articles/{article}/reject', [$reviews, 'reject'])->name('reject');
+        Route::post('articles/{article}/withdraw', [$reviews, 'withdraw'])->name('withdraw');
+        Route::put('articles/{article}/bookmark', [$bookmarks, 'store'])->name('bookmarks.store');
+        Route::delete('articles/{article}/bookmark', [$bookmarks, 'destroy'])->name('bookmarks.destroy');
+        Route::get('articles/{article}/revisions/{revision}/attachments/{attachment}', [KnowledgeBaseAttachmentController::class, 'show'])->name('attachments.show');
+    });
+
     // Dashboard
     Route::get('/dashboard', [DashboardController::class, 'index'])
         ->middleware('permission:dashboard.view')

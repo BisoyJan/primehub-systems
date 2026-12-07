@@ -13,6 +13,7 @@ import {
     useSidebar,
 } from '@/components/ui/sidebar';
 import { dashboard } from '@/routes';
+import { index as knowledgeBaseIndex } from '@/routes/knowledge-base';
 import { index as pcIndex } from '@/routes/pcspecs';
 import { index as processorIndex } from '@/routes/processorspecs';
 import { index as stationIndex } from '@/routes/stations';
@@ -40,6 +41,7 @@ import {
     ArrowUpDown,
     Award,
     BarChart3,
+    BookOpen,
     CalendarCheck,
     ClipboardCheck,
     Clock,
@@ -101,6 +103,12 @@ const getNavigationConfig = (
                     href: dashboard(),
                     icon: LayoutGrid,
                     permission: undefined, // Dashboard is always visible
+                },
+                {
+                    title: 'Knowledge Base',
+                    href: knowledgeBaseIndex(),
+                    icon: BookOpen,
+                    permission: 'knowledge_base.view',
                 },
             ],
         },

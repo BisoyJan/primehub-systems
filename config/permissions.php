@@ -30,6 +30,13 @@ return [
     |
     */
     'permissions' => [
+        'knowledge_base.view' => 'Read Knowledge Base',
+        'knowledge_base.create' => 'Create Knowledge Base Articles',
+        'knowledge_base.edit' => 'Edit Own Knowledge Base Articles',
+        'knowledge_base.edit_all' => 'Edit All Knowledge Base Articles',
+        'knowledge_base.approve' => 'Review and Publish Knowledge Base Articles',
+        'knowledge_base.manage_taxonomy' => 'Manage Knowledge Base Categories and Tags',
+        'knowledge_base.archive' => 'Archive Knowledge Base Articles',
         // Dashboard
         'dashboard.view' => 'View Dashboard',
 
@@ -211,6 +218,7 @@ return [
         'super_admin' => ['*'], // Super Admin has all permissions
 
         'admin' => [
+            'knowledge_base.view', 'knowledge_base.create', 'knowledge_base.edit', 'knowledge_base.edit_all', 'knowledge_base.approve', 'knowledge_base.manage_taxonomy', 'knowledge_base.archive',
             'dashboard.view',
             'accounts.view', 'accounts.create', 'accounts.edit', 'accounts.delete',
             'sites.view', 'sites.create', 'sites.edit', 'sites.delete',
@@ -232,6 +240,7 @@ return [
         ],
 
         'team_lead' => [
+            'knowledge_base.view', 'knowledge_base.create', 'knowledge_base.edit',
             'dashboard.view',
             'attendance.view', 'attendance.create', 'attendance.import', 'attendance.review', 'attendance.verify', 'attendance.approve', 'attendance.statistics', 'attendance.delete', 'attendance.request_undertime_approval',
             'schedules.view', 'schedules.create', 'schedules.edit', 'schedules.delete', 'schedules.toggle',
@@ -248,6 +257,7 @@ return [
         ],
 
         'agent' => [
+            'knowledge_base.view',
             'dashboard.view',
             'attendance.view',
             'attendance_points.view',
@@ -261,6 +271,7 @@ return [
         ],
 
         'hr' => [
+            'knowledge_base.view', 'knowledge_base.create', 'knowledge_base.edit',
             'dashboard.view',
             'accounts.view', 'accounts.create', 'accounts.edit', 'accounts.delete',
             'attendance.view', 'attendance.create', 'attendance.import', 'attendance.review', 'attendance.verify', 'attendance.approve', 'attendance.statistics', 'attendance.delete', 'attendance.request_undertime_approval', 'attendance.approve_undertime',
@@ -277,6 +288,7 @@ return [
         ],
 
         'it' => [
+            'knowledge_base.view', 'knowledge_base.create', 'knowledge_base.edit', 'knowledge_base.edit_all', 'knowledge_base.approve', 'knowledge_base.manage_taxonomy', 'knowledge_base.archive',
             'dashboard.view',
             'accounts.view', 'accounts.create', 'accounts.edit', 'accounts.delete',
             'hardware.view', 'hardware.create', 'hardware.edit', 'hardware.delete',
@@ -299,6 +311,7 @@ return [
         ],
 
         'utility' => [
+            'knowledge_base.view',
             'dashboard.view',
             'attendance.view',
             'attendance_points.view',

@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\Attendance;
+use App\Models\KnowledgeBaseRevision;
 use App\Models\LeaveRequest;
 use App\Models\Notification;
 use App\Models\User;
@@ -12,6 +13,25 @@ use Illuminate\Support\Facades\Log;
 
 class NotificationService
 {
+    public function notifyKnowledgeBaseSubmission(KnowledgeBaseRevision $revision, User $actor): void
+    {
+        $permissions = app(PermissionService::class);
+        $roles = array_values(array_filter(config('permissions.roles'), fn (string $role): bool => in_array('knowledge_base.approve', $permissions->getPermissionsForRole($role), true)));
+        $ids = User::where('is_approved', true)->whereIn('role', $roles)->whereKeyNot($actor->id)->pluck('id')->all();
+        $this->createForMultipleUsers($ids, 'system', 'Knowledge Base review requested', $revision->title, [
+            'link' => route('knowledge-base.revisions.show', [$revision->article_id, $revision->id]),
+        ]);
+    }
+
+    public function notifyKnowledgeBaseReview(KnowledgeBaseRevision $revision, User $actor, string $result): void
+    {
+        $ids = array_values(array_unique(array_filter([$revision->submitted_by, $revision->article->owner_id],
+            fn (?int $id): bool => $id !== null && $id !== $actor->id)));
+        $this->createForMultipleUsers($ids, 'system', 'Knowledge Base article '.$result, $revision->title, [
+            'link' => route('knowledge-base.revisions.show', [$revision->article_id, $revision->id]),
+        ]);
+    }
+
     /**
      * Check if a user has opted in to receive a specific notification type.
      */

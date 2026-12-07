@@ -15,21 +15,23 @@ class SecurityHeaders
     {
         $response = $next($request);
 
-        $response->headers->set('X-Frame-Options', 'DENY', false);
-        $response->headers->set('X-Content-Type-Options', 'nosniff', false);
-        $response->headers->set('Referrer-Policy', 'strict-origin-when-cross-origin', false);
-        $response->headers->set('Permissions-Policy', 'camera=(), microphone=(), geolocation=()', false);
-        $response->headers->set('Cross-Origin-Opener-Policy', 'same-origin', false);
-        $response->headers->set('Cross-Origin-Resource-Policy', 'same-origin', false);
+        foreach ([
+            'X-Frame-Options' => 'DENY',
+            'X-Content-Type-Options' => 'nosniff',
+            'Referrer-Policy' => 'strict-origin-when-cross-origin',
+            'Permissions-Policy' => 'camera=(), microphone=(), geolocation=()',
+            'Cross-Origin-Opener-Policy' => 'same-origin',
+            'Cross-Origin-Resource-Policy' => 'same-origin',
+            'Content-Security-Policy' => $this->buildContentSecurityPolicy($request),
+        ] as $header => $value) {
+            if (! $response->headers->has($header)) {
+                $response->headers->set($header, $value);
+            }
+        }
 
-        $response->headers->set(
-            'Content-Security-Policy',
-            $this->buildContentSecurityPolicy($request),
-            false,
-        );
-
-        if ($request->isSecure() || $request->secure() || app()->environment('production')) {
-            $response->headers->set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains', false);
+        if (($request->isSecure() || $request->secure() || app()->environment('production'))
+            && ! $response->headers->has('Strict-Transport-Security')) {
+            $response->headers->set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
         }
 
         return $response;

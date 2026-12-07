@@ -15,6 +15,27 @@ This document defines which roles can access which pages and features.
 
 ---
 
+## Knowledge Base
+
+All access retains the existing login, account approval, verification, and
+schedule setup requirements.
+
+| Action | Super Admin | Admin | IT | HR | Team Lead | Agent | Utility |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Read published articles / bookmark | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
+| Create / edit own articles | Yes | Yes | Yes | Yes | Yes | No | No |
+| Edit others' articles | Yes | Yes | Yes | No | No | No | No |
+| Review / publish (including own) | Yes | Yes | Yes | No | No | No | No |
+| Manage categories/tags / archive | Yes | Yes | Yes | No | No | No | No |
+
+Submitted revisions are locked until approved, rejected, or withdrawn. Readers
+see only the current published version and its files. Editing rights grant
+history access and restoration as a new draft; every reviewing role can edit all
+articles, so reviewers see all drafts and history. Archive hides content from
+readers while preserving history. Notifications are in-app only, never email.
+
+---
+
 ## 1. DASHBOARD MODULE
 
 ### Dashboard Page (`/dashboard`)

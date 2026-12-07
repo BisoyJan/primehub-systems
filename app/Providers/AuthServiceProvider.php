@@ -9,6 +9,7 @@ use App\Models\Campaign;
 use App\Models\CoachingSession;
 use App\Models\EmployeeSchedule;
 use App\Models\ItConcern;
+use App\Models\KnowledgeBaseArticle;
 use App\Models\LeaveRequest;
 use App\Models\MedicationRequest;
 use App\Models\PcMaintenance;
@@ -25,6 +26,7 @@ use App\Policies\CampaignPolicy;
 use App\Policies\CoachingSessionPolicy;
 use App\Policies\EmployeeSchedulePolicy;
 use App\Policies\ItConcernPolicy;
+use App\Policies\KnowledgeBaseArticlePolicy;
 use App\Policies\LeaveRequestPolicy;
 use App\Policies\MedicationRequestPolicy;
 use App\Policies\PcMaintenancePolicy;
@@ -42,6 +44,7 @@ class AuthServiceProvider extends ServiceProvider
      * @var array<class-string, class-string>
      */
     protected $policies = [
+        KnowledgeBaseArticle::class => KnowledgeBaseArticlePolicy::class,
         User::class => AccountPolicy::class,
         Attendance::class => AttendancePolicy::class,
         AttendancePoint::class => AttendancePointPolicy::class,
