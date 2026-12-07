@@ -34,6 +34,11 @@ history access and restoration as a new draft; every reviewing role can edit all
 articles, so reviewers see all drafts and history. Archive hides content from
 readers while preserving history. Notifications are in-app only, never email.
 
+An article limited to selected readers is readable only by the ticked users,
+members of the ticked roles, its author, and every reviewing role (Super Admin,
+Admin, IT). The "Read published articles" row above applies to unrestricted
+articles. Reader changes take effect when the draft is saved, without review.
+
 ---
 
 ## 1. DASHBOARD MODULE

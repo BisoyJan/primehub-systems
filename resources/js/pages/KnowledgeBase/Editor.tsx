@@ -1,5 +1,6 @@
 import { RichTextarea } from '@/components/coaching/RichTextarea';
 import InputError from '@/components/input-error';
+import AudiencePicker from '@/components/knowledge-base/AudiencePicker';
 import KnowledgeBaseLayout from '@/components/knowledge-base/Layout';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -7,7 +8,13 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { store, update } from '@/routes/knowledge-base';
 import { show as revisionShow } from '@/routes/knowledge-base/revisions';
-import type { Revision, Taxon } from '@/types/knowledge-base';
+import type {
+    Audience,
+    AudienceRole,
+    AudienceUser,
+    Revision,
+    Taxon,
+} from '@/types/knowledge-base';
 import { Link, router, useForm, usePage } from '@inertiajs/react';
 import { useEffect, useState } from 'react';
 
@@ -17,6 +24,9 @@ interface Props {
     categories: Taxon[];
     tags: Taxon[];
     types: Record<string, string>;
+    audience: Audience;
+    audienceRoles: AudienceRole[];
+    audienceUsers: AudienceUser[];
 }
 export default function Editor(props: Props) {
     const revisionKey = props.revision?.id ?? 'new';
@@ -38,6 +48,9 @@ function ArticleEditor({
     categories,
     tags,
     types,
+    audience,
+    audienceRoles,
+    audienceUsers,
 }: Props) {
     const form = useForm({
         base_revision_id: revision?.id ?? null,
@@ -50,6 +63,9 @@ function ArticleEditor({
         retained_attachment_ids:
             revision?.attachments.map((file) => file.id) ?? [],
         attachments: [] as File[],
+        is_restricted: audience.restricted,
+        audience_roles: audience.roles,
+        audience_user_ids: audience.user_ids,
     });
     const conflicted = (revision?.id ?? null) !== form.data.base_revision_id;
     const locked = revision?.status === 'pending' && !conflicted;
@@ -254,6 +270,26 @@ function ArticleEditor({
                         )}
                         <InputError message={form.errors.tag_ids} />
                     </fieldset>
+                    <AudiencePicker
+                        roles={audienceRoles}
+                        users={audienceUsers}
+                        restricted={form.data.is_restricted}
+                        selectedRoles={form.data.audience_roles}
+                        selectedUserIds={form.data.audience_user_ids}
+                        onRestrictedChange={(restricted) =>
+                            form.setData('is_restricted', restricted)
+                        }
+                        onRolesChange={(roles) =>
+                            form.setData('audience_roles', roles)
+                        }
+                        onUserIdsChange={(userIds) =>
+                            form.setData('audience_user_ids', userIds)
+                        }
+                        error={
+                            form.errors.is_restricted ??
+                            form.errors.audience_user_ids
+                        }
+                    />
                     <div className="space-y-2">
                         <p id="kb-body-label" className="text-sm font-medium">
                             Article content

@@ -43,6 +43,7 @@ import {
     CircleCheck,
     CircleX,
     History,
+    Lock,
     type LucideIcon,
     Pencil,
     RotateCcw,
@@ -58,7 +59,9 @@ interface Props {
         published_revision_id: number | null;
         base_revision_id: number;
         bookmarked: boolean;
+        restricted: boolean;
     };
+    audience: { roles: string[]; users: string[] } | null;
     revision: Revision;
     html: string;
     abilities: {
@@ -82,7 +85,7 @@ export default function Show(props: Props) {
     );
 }
 
-function ArticleView({ article, revision, html, abilities }: Props) {
+function ArticleView({ article, audience, revision, html, abilities }: Props) {
     const form = useForm({
         base_revision_id: article.base_revision_id,
         reason: '',
@@ -108,7 +111,37 @@ function ArticleView({ article, revision, html, abilities }: Props) {
                         {tag.name}
                     </Badge>
                 ))}
+                {article.restricted && (
+                    <Badge variant="outline" className="gap-1">
+                        <Lock className="size-3" aria-hidden="true" />
+                        Selected readers only
+                    </Badge>
+                )}
             </div>
+            {audience && (
+                <details className="max-w-4xl rounded-md border p-4 text-sm">
+                    <summary className="cursor-pointer font-medium">
+                        Readable by {audience.roles.length}{' '}
+                        {audience.roles.length === 1 ? 'role' : 'roles'} and{' '}
+                        {audience.users.length}{' '}
+                        {audience.users.length === 1 ? 'user' : 'users'}
+                    </summary>
+                    <div className="mt-3 space-y-2 text-muted-foreground">
+                        {audience.roles.length > 0 && (
+                            <p>Roles: {audience.roles.join(', ')}</p>
+                        )}
+                        {audience.users.length > 0 && (
+                            <p>Users: {audience.users.join(', ')}</p>
+                        )}
+                        {audience.roles.length + audience.users.length ===
+                            0 && <p>No selected reader is left.</p>}
+                        <p>
+                            The author, Super Admin, Admin, and IT can always
+                            read it. Change the readers from Edit working draft.
+                        </p>
+                    </div>
+                </details>
+            )}
             {!currentPublished && (
                 <p role="status" className="rounded-md border p-4 text-sm">
                     {article.archived
@@ -258,8 +291,11 @@ function ArticleView({ article, revision, html, abilities }: Props) {
                             Review this submission
                         </h2>
                         <p className="text-sm text-muted-foreground">
-                            Approval makes this exact revision visible to all
-                            readers.
+                            Approval makes this exact revision visible to{' '}
+                            {article.restricted
+                                ? 'its selected readers'
+                                : 'all readers'}
+                            .
                         </p>
                         <div className="space-y-2">
                             <Label htmlFor="kb-reason">

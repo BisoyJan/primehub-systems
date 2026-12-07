@@ -72,6 +72,14 @@ export default function Manage({
                             </Link>
                             <div className="flex shrink-0 gap-2">
                                 <StatusBadge status={article.status} />
+                                {article.restricted && (
+                                    <Badge
+                                        variant="outline"
+                                        className="rounded-full px-2.5"
+                                    >
+                                        Selected readers only
+                                    </Badge>
+                                )}
                                 {article.archived && (
                                     <Badge
                                         variant="secondary"

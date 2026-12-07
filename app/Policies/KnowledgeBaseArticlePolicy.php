@@ -23,7 +23,16 @@ class KnowledgeBaseArticlePolicy
 
     public function view(User $user, KnowledgeBaseArticle $article): bool
     {
-        return $this->viewAny($user) && ! $article->archived_at && $article->published_revision_id !== null;
+        return $this->viewAny($user) && ! $article->archived_at && $article->published_revision_id !== null
+            && ($this->viewRestricted($user) || $article->isReadableBy($user));
+    }
+
+    /**
+     * Roles that approve or edit every article can always read restricted ones.
+     */
+    public function viewRestricted(User $user): bool
+    {
+        return $this->has($user, 'approve') || $this->has($user, 'edit_all');
     }
 
     public function create(User $user): bool

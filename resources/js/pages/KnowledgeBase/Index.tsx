@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button';
 import { index, show } from '@/routes/knowledge-base';
 import type { ArticleSummary, Paginated, Taxon } from '@/types/knowledge-base';
 import { Link, router } from '@inertiajs/react';
-import { Bookmark, BookOpen } from 'lucide-react';
+import { Bookmark, BookOpen, Lock } from 'lucide-react';
 import { useState } from 'react';
 
 interface Filters {
@@ -180,6 +180,18 @@ export default function Index({
                                             {tag.name}
                                         </Badge>
                                     ))}
+                                    {article.restricted && (
+                                        <Badge
+                                            variant="outline"
+                                            className="gap-1"
+                                        >
+                                            <Lock
+                                                className="size-3"
+                                                aria-hidden="true"
+                                            />
+                                            Selected readers only
+                                        </Badge>
+                                    )}
                                 </div>
                             </article>
                         ))}

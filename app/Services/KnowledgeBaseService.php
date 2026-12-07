@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\KnowledgeBaseArticle;
+use App\Models\KnowledgeBaseAudience;
 use App\Models\KnowledgeBaseCategory;
 use App\Models\KnowledgeBaseRevision;
 use App\Models\KnowledgeBaseTag;
@@ -35,6 +36,9 @@ class KnowledgeBaseService
                     Gate::forUser($user)->authorize('create', KnowledgeBaseArticle::class);
                     $article = KnowledgeBaseArticle::create(['owner_id' => $user->id]);
                 }
+                $addressed = array_key_exists('is_restricted', $data)
+                    ? $this->syncAudience($article, (bool) $data['is_restricted'], $data['audience_roles'] ?? [], $data['audience_user_ids'] ?? [])
+                    : [];
 
                 $ids = array_map('intval', $data['retained_attachment_ids']);
                 if (count($ids) + count($uploads) > 10 || $article->attachments()->whereIn('id', $ids)->count() !== count($ids)) {
@@ -70,6 +74,9 @@ class KnowledgeBaseService
                     ->mapWithKeys(fn ($tag) => [$tag->id => ['name' => $tag->name]])->all());
                 $revision->attachments()->sync($ids);
                 $article->update(['current_revision_id' => $revision->id]);
+                if ($article->published_revision_id) {
+                    $this->notifications->notifyKnowledgeBaseAudience($article->publishedRevision, array_diff($addressed, [$user->id, $article->owner_id]));
+                }
 
                 return $article;
             });
@@ -115,6 +122,9 @@ class KnowledgeBaseService
                 ]);
                 $article->update(['published_revision_id' => $revision->id]);
                 $this->notifications->notifyKnowledgeBaseReview($revision, $user, 'approved');
+                $this->notifications->notifyKnowledgeBaseAudience($revision, array_diff(
+                    $this->audienceUserIds($article), [$user->id, $article->owner_id, $revision->submitted_by]
+                ));
             } elseif ($action === 'reject') {
                 if (! is_string($reason) || trim($reason) === '') {
                     throw ValidationException::withMessages(['reason' => 'Enter a rejection reason.']);
@@ -151,6 +161,60 @@ class KnowledgeBaseService
             }
             $article->update(['archived_at' => $archive ? now() : null, 'archived_by' => $archive ? $user->id : null]);
         });
+    }
+
+    /**
+     * Replace the article's readers and return the approved users it newly addresses.
+     * Applies at once; it is not part of the reviewed revision.
+     *
+     * @param  array<int, string>  $roles
+     * @param  array<int, int|string>  $userIds
+     * @return list<int>
+     */
+    private function syncAudience(KnowledgeBaseArticle $article, bool $restricted, array $roles, array $userIds): array
+    {
+        $before = $this->audienceUserIds($article);
+        $rows = $article->audiences()->get();
+        $roles = $restricted ? array_values(array_unique($roles)) : [];
+        $userIds = $restricted ? array_values(array_unique(array_map('intval', $userIds))) : [];
+        if ($restricted && $roles === [] && $userIds === []) {
+            throw ValidationException::withMessages(['is_restricted' => 'Select at least one user or role, or let everyone read the article.']);
+        }
+        $added = array_diff($userIds, $rows->pluck('user_id')->filter()->all());
+        if (User::query()->active()->where('is_approved', true)->whereIn('id', $added)->count() !== count($added)) {
+            throw ValidationException::withMessages(['audience_user_ids' => 'One of the selected users is no longer available. Reload the page and select again.']);
+        }
+
+        $rows->reject(fn (KnowledgeBaseAudience $row): bool => $row->role !== null
+            ? in_array($row->role, $roles, true)
+            : in_array($row->user_id, $userIds, true))->each->delete();
+        foreach (array_diff($roles, $rows->pluck('role')->filter()->all()) as $role) {
+            $article->audiences()->create(['role' => $role]);
+        }
+        foreach ($added as $id) {
+            $article->audiences()->create(['user_id' => $id]);
+        }
+        $article->update(['is_restricted' => $restricted]);
+
+        return array_values(array_diff($this->audienceUserIds($article), $before));
+    }
+
+    /**
+     * Approved users a restricted article is addressed to, directly or through their role.
+     *
+     * @return list<int>
+     */
+    private function audienceUserIds(KnowledgeBaseArticle $article): array
+    {
+        if (! $article->is_restricted) {
+            return [];
+        }
+        $rows = $article->audiences()->get(['user_id', 'role']);
+
+        return User::query()->active()->where('is_approved', true)
+            ->where(fn ($query) => $query->whereIn('id', $rows->pluck('user_id')->filter())
+                ->orWhereIn('role', $rows->pluck('role')->filter()))
+            ->pluck('id')->all();
     }
 
     private function lock(KnowledgeBaseArticle $article, int $base): KnowledgeBaseArticle

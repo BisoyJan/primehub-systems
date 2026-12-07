@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Closure;
 use Database\Factories\KnowledgeBaseArticleFactory;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -17,11 +18,11 @@ class KnowledgeBaseArticle extends Model
     /** @use HasFactory<KnowledgeBaseArticleFactory> */
     use HasFactory, LogsActivity;
 
-    protected $fillable = ['owner_id', 'current_revision_id', 'published_revision_id', 'archived_at', 'archived_by'];
+    protected $fillable = ['owner_id', 'current_revision_id', 'published_revision_id', 'is_restricted', 'archived_at', 'archived_by'];
 
     protected function casts(): array
     {
-        return ['archived_at' => 'datetime'];
+        return ['archived_at' => 'datetime', 'is_restricted' => 'boolean'];
     }
 
     public function getActivitylogOptions(): LogOptions
@@ -59,8 +60,39 @@ class KnowledgeBaseArticle extends Model
         return $this->belongsToMany(User::class, 'knowledge_base_bookmarks', 'article_id', 'user_id')->withTimestamps();
     }
 
+    public function audiences(): HasMany
+    {
+        return $this->hasMany(KnowledgeBaseAudience::class, 'article_id');
+    }
+
     public function scopePublished(Builder $query): Builder
     {
         return $query->whereNull('archived_at')->whereNotNull('published_revision_id');
+    }
+
+    /**
+     * Limit to articles the user may read as a reader: unrestricted, their own,
+     * or addressed to them or their role. A restricted article with no matching
+     * audience row stays hidden.
+     */
+    public function scopeReadableBy(Builder $query, User $user): Builder
+    {
+        return $query->where(fn (Builder $article) => $article->where('is_restricted', false)
+            ->orWhere('owner_id', $user->id)
+            ->orWhereHas('audiences', self::addressedTo($user)));
+    }
+
+    public function isReadableBy(User $user): bool
+    {
+        return ! $this->is_restricted
+            || $this->owner_id === $user->id
+            || $this->audiences()->where(self::addressedTo($user))->exists();
+    }
+
+    private static function addressedTo(User $user): Closure
+    {
+        return fn (Builder $audience) => $audience->where(
+            fn (Builder $match) => $match->where('user_id', $user->id)->orWhere('role', $user->role)
+        );
     }
 }

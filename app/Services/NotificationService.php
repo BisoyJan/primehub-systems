@@ -33,6 +33,18 @@ class NotificationService
     }
 
     /**
+     * Tell the readers a restricted article is addressed to that it is available to them.
+     *
+     * @param  array<int, int>  $userIds
+     */
+    public function notifyKnowledgeBaseAudience(KnowledgeBaseRevision $revision, array $userIds): void
+    {
+        $this->createForMultipleUsers(array_values(array_unique($userIds)), 'system', 'Knowledge Base article shared with you', $revision->title, [
+            'link' => route('knowledge-base.show', $revision->article_id),
+        ]);
+    }
+
+    /**
      * Check if a user has opted in to receive a specific notification type.
      */
     public function shouldNotify(User|int $user, string $type): bool

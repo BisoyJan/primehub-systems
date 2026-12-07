@@ -10,6 +10,7 @@ use App\Models\KnowledgeBaseArticle;
 use App\Models\KnowledgeBaseCategory;
 use App\Models\KnowledgeBaseRevision;
 use App\Models\KnowledgeBaseTag;
+use App\Models\User;
 use App\Services\KnowledgeBaseContentService;
 use App\Services\KnowledgeBaseService;
 use App\Services\PermissionService;
@@ -32,7 +33,9 @@ class KnowledgeBaseArticleController extends Controller
         $search = trim($filters['search'] ?? '');
         $literal = str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $search);
         $bodyLiteral = str_replace(['!', '%', '_'], ['!!', '!%', '!_'], htmlspecialchars($search, ENT_NOQUOTES));
+        $user = $request->user();
         $query = KnowledgeBaseArticle::query()->published()
+            ->unless($user->can('viewRestricted', KnowledgeBaseArticle::class), fn (Builder $articles) => $articles->readableBy($user))
             ->with(['publishedRevision.tags', 'publishedRevision.author'])
             ->withExists(['bookmarkedBy as bookmarked' => fn ($q) => $q->where('users.id', $request->user()->id)])
             ->whereHas('publishedRevision', function (Builder $query) use ($filters, $search, $literal, $bodyLiteral): void {
@@ -128,7 +131,9 @@ class KnowledgeBaseArticleController extends Controller
                 'published_revision_id' => $article->published_revision_id,
                 'base_revision_id' => ($editable || $reviewable || $user->can('archive', $article)) ? $article->current_revision_id : $revision->id,
                 'bookmarked' => $article->bookmarkedBy()->where('users.id', $user->id)->exists(),
+                'restricted' => $article->is_restricted,
             ],
+            'audience' => $this->audienceNames($article, $user),
             'revision' => $this->revisionData($revision),
             'html' => $this->content->sanitize($revision->body),
             'abilities' => [
@@ -148,7 +153,7 @@ class KnowledgeBaseArticleController extends Controller
     {
         $this->authorize('create', KnowledgeBaseArticle::class);
 
-        return Inertia::render('KnowledgeBase/Editor', ['articleId' => null, 'revision' => null, ...$this->taxonomy(true)]);
+        return Inertia::render('KnowledgeBase/Editor', ['articleId' => null, 'revision' => null, ...$this->taxonomy(true), ...$this->audienceOptions()]);
     }
 
     public function edit(Request $request, KnowledgeBaseArticle $article): Response
@@ -157,7 +162,8 @@ class KnowledgeBaseArticleController extends Controller
         $revision = $article->currentRevision->load(['tags', 'attachments', 'author', 'reviewer']);
 
         return Inertia::render('KnowledgeBase/Editor', [
-            'articleId' => $article->id, 'revision' => $this->revisionData($revision), ...$this->taxonomy(true, $revision),
+            'articleId' => $article->id, 'revision' => $this->revisionData($revision),
+            ...$this->taxonomy(true, $revision), ...$this->audienceOptions($article),
         ]);
     }
 
@@ -207,6 +213,52 @@ class KnowledgeBaseArticleController extends Controller
         return $this->redirectWithFlash('knowledge-base.manage', 'Article unarchived.');
     }
 
+    /**
+     * The article's current readers plus the roles and users an author can tick.
+     *
+     * @return array<string, mixed>
+     */
+    private function audienceOptions(?KnowledgeBaseArticle $article = null): array
+    {
+        $rows = $article?->audiences()->get(['user_id', 'role']) ?? collect();
+        $userIds = $rows->pluck('user_id')->filter()->values();
+        $counts = User::query()->active()->where('is_approved', true)->selectRaw('role, COUNT(*) as total')->groupBy('role')->pluck('total', 'role');
+
+        return [
+            'audience' => [
+                'restricted' => (bool) $article?->is_restricted,
+                'roles' => $rows->pluck('role')->filter()->values(),
+                'user_ids' => $userIds,
+            ],
+            'audienceRoles' => collect(config('permissions.roles'))->values()
+                ->map(fn (string $role): array => ['name' => $role, 'count' => (int) $counts->get($role, 0)]),
+            'audienceUsers' => User::query()
+                ->where(fn (Builder $users) => $users->active()->where('is_approved', true))
+                ->orWhereIn('id', $userIds)
+                ->orderBy('first_name')->orderBy('last_name')->orderBy('id')
+                ->get(['id', 'first_name', 'middle_name', 'last_name', 'role'])
+                ->map(fn (User $user): array => ['id' => $user->id, 'name' => $user->name, 'role' => $user->role])->values(),
+        ];
+    }
+
+    /**
+     * Who a restricted article is addressed to, shown only to people who manage it.
+     *
+     * @return array{roles: list<string>, users: list<string>}|null
+     */
+    private function audienceNames(KnowledgeBaseArticle $article, User $user): ?array
+    {
+        if (! $article->is_restricted || ! ($user->can('inspect', $article) || $user->can('viewRestricted', KnowledgeBaseArticle::class))) {
+            return null;
+        }
+        $rows = $article->audiences()->with('user:id,first_name,middle_name,last_name')->get();
+
+        return [
+            'roles' => $rows->pluck('role')->filter()->sort()->values()->all(),
+            'users' => $rows->map(fn ($row) => $row->user?->name)->filter()->sort()->values()->all(),
+        ];
+    }
+
     private function taxonomy(bool $activeOnly = false, ?KnowledgeBaseRevision $revision = null): array
     {
         return [
@@ -225,6 +277,7 @@ class KnowledgeBaseArticleController extends Controller
             'tags' => $revision->tags->map(fn ($tag) => ['id' => $tag->id, 'name' => $tag->pivot->name]),
             'status' => $revision->status, 'published_at' => $revision->reviewed_at?->toIso8601String(),
             'archived' => $article->archived_at !== null, 'bookmarked' => (bool) ($article->bookmarked ?? false),
+            'restricted' => $article->is_restricted,
         ];
     }
 

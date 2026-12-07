@@ -413,4 +413,90 @@ class KnowledgeBaseTest extends TestCase
         Mail::assertNothingSent();
         Mail::assertNothingQueued();
     }
+
+    #[Test]
+    public function restricted_articles_are_readable_only_by_selected_readers_the_owner_and_approvers(): void
+    {
+        $owner = $this->user();
+        $it = $this->user('IT');
+        $member = $this->user('Agent');
+        $lead = $this->user('Team Lead');
+        $outsider = $this->user('Agent');
+        $peer = $this->user();
+        $this->actingAs($owner)->post(route('knowledge-base.store'), $this->data([
+            'is_restricted' => true, 'audience_roles' => ['Team Lead'], 'audience_user_ids' => [$member->id],
+            'attachments' => [UploadedFile::fake()->image('private.png')],
+        ]))->assertSessionHasNoErrors();
+        $article = $this->publish(KnowledgeBaseArticle::firstOrFail(), $owner, $it);
+        $file = route('knowledge-base.attachments.show', [$article, $article->published_revision_id, $article->publishedRevision->attachments->first()]);
+
+        foreach ([$member, $lead, $owner, $it] as $reader) {
+            $this->actingAs($reader)->get(route('knowledge-base.index', ['search' => 'Reset']))
+                ->assertInertia(fn (Assert $page) => $page->has('articles.data', 1)->where('articles.data.0.restricted', true));
+            $this->get(route('knowledge-base.show', $article))->assertOk();
+            $this->get($file)->assertOk();
+        }
+        foreach ([$outsider, $peer] as $reader) {
+            $this->actingAs($reader)->get(route('knowledge-base.index', ['search' => 'Reset']))
+                ->assertInertia(fn (Assert $page) => $page->has('articles.data', 0));
+            $this->get(route('knowledge-base.show', $article))->assertNotFound();
+            $this->get($file)->assertNotFound();
+            $this->put(route('knowledge-base.bookmarks.store', $article))->assertNotFound();
+        }
+        $this->actingAs($member)->get(route('knowledge-base.show', $article))
+            ->assertInertia(fn (Assert $page) => $page->where('article.restricted', true)->where('audience', null));
+        $this->actingAs($owner)->get(route('knowledge-base.show', $article))
+            ->assertInertia(fn (Assert $page) => $page->where('audience.roles', ['Team Lead'])->has('audience.users', 1));
+
+        $article->audiences()->delete();
+        $this->actingAs($member)->get(route('knowledge-base.show', $article))->assertNotFound();
+        $this->actingAs($owner)->get(route('knowledge-base.show', $article))->assertOk();
+    }
+
+    #[Test]
+    public function reader_changes_apply_on_save_without_review_and_notify_newly_selected_readers(): void
+    {
+        $service = app(KnowledgeBaseService::class);
+        $owner = $this->user('IT');
+        $member = $this->user('Agent');
+        $outsider = $this->user('Agent');
+        $article = $this->draft($owner);
+        $service->transition($owner, $article, $article->current_revision_id, 'publish');
+        $published = $article->refresh()->published_revision_id;
+        $this->actingAs($outsider)->get(route('knowledge-base.show', $article))->assertOk();
+
+        $this->actingAs($owner)->put(route('knowledge-base.update', $article), $this->data([
+            'base_revision_id' => $article->current_revision_id, 'is_restricted' => true, 'audience_user_ids' => [$member->id],
+        ]))->assertSessionHasNoErrors();
+        $this->assertSame($published, $article->refresh()->published_revision_id);
+        $this->actingAs($outsider)->get(route('knowledge-base.show', $article))->assertNotFound();
+        $this->actingAs($member)->get(route('knowledge-base.show', $article))->assertOk();
+        $shared = ['user_id' => $member->id, 'title' => 'Knowledge Base article shared with you'];
+        $this->assertSame(1, Notification::where($shared)->count());
+
+        $service->transition($owner, $article, $article->current_revision_id, 'publish');
+        $this->assertSame(2, Notification::where($shared)->count());
+        $this->assertDatabaseMissing('notifications', ['user_id' => $outsider->id]);
+
+        $this->actingAs($owner)->put(route('knowledge-base.update', $article), $this->data([
+            'base_revision_id' => $article->refresh()->current_revision_id, 'is_restricted' => false, 'audience_user_ids' => [$member->id],
+        ]))->assertSessionHasNoErrors();
+        $this->assertDatabaseCount('knowledge_base_audiences', 0);
+        $this->actingAs($outsider)->get(route('knowledge-base.show', $article))->assertOk();
+        Mail::assertNothingSent();
+        Mail::assertNothingQueued();
+    }
+
+    #[Test]
+    public function restricted_articles_require_a_valid_reader_selection(): void
+    {
+        $unapproved = User::factory()->create(['is_approved' => false]);
+        $this->actingAs($this->user())->post(route('knowledge-base.store'), $this->data(['is_restricted' => true]))
+            ->assertSessionHasErrors('is_restricted');
+        $this->post(route('knowledge-base.store'), $this->data(['is_restricted' => true, 'audience_roles' => ['Owner']]))
+            ->assertSessionHasErrors('audience_roles.0');
+        $this->post(route('knowledge-base.store'), $this->data(['is_restricted' => true, 'audience_user_ids' => [$unapproved->id]]))
+            ->assertSessionHasErrors('audience_user_ids');
+        $this->assertDatabaseCount('knowledge_base_articles', 0);
+    }
 }

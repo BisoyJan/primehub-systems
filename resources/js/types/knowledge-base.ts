@@ -43,6 +43,21 @@ export interface ArticleSummary {
     published_at: string | null;
     archived: boolean;
     bookmarked: boolean;
+    restricted: boolean;
+}
+export interface Audience {
+    restricted: boolean;
+    roles: string[];
+    user_ids: number[];
+}
+export interface AudienceRole {
+    name: string;
+    count: number;
+}
+export interface AudienceUser {
+    id: number;
+    name: string;
+    role: string;
 }
 export interface Paginated<T> {
     data: T[];

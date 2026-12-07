@@ -16,6 +16,12 @@ A comprehensive full-stack Laravel + React (TypeScript) application for IT asset
   Published content stays live while a replacement is drafted or reviewed.
 - **History and bookmarks** - Restore saved revisions as drafts, bookmark
   published articles, and archive/unarchive without losing history or files.
+- **Selected readers** - An author can limit an article to ticked users and
+  whole roles. Everyone else cannot find it, open it, bookmark it, or open its
+  files. The author, Super Admin, Admin, and IT can always read it. Reader
+  changes apply when the draft is saved, without review. Selected readers get
+  an in-app notification when the article is published and when they are added
+  to an already published one.
 - **In-app notifications only** - Submission and review notices honor user
   preferences; Knowledge Base actions never send email.
 
