@@ -20,7 +20,6 @@ use App\Models\User;
 use App\Services\AttendancePoint\GbroCalculationService;
 use App\Services\LeaveCreditService;
 use App\Services\NotificationService;
-use App\Services\PermissionService;
 use App\Services\SplCreditService;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
@@ -929,11 +928,18 @@ class LeaveRequestController extends Controller
         $canAdminCancel = in_array($user->role, ['Super Admin', 'Admin', 'HR', 'Team Lead'])
             && in_array($leaveRequest->status, ['pending', 'approved'])
             && ! $isApprovedPastDate
-            && app(PermissionService::class)->userHasPermission($user, 'leave.cancel');
+            && $user->can('cancel', $leaveRequest);
 
         // Check if Admin/Super Admin can edit this approved leave (Admin is
         // blocked once the end date has passed; Super Admin is not).
         $canEditApproved = $user->can('updateApproved', $leaveRequest);
+
+        // HR can re-assign per-day statuses on approved leaves within the same window as Admin.
+        $canEditDayStatuses = $canEditApproved
+            || ($user->role === 'HR'
+                && $leaveRequest->status === 'approved'
+                && ! $leaveEndDatePassed
+                && $user->can('approve', $leaveRequest));
 
         // Check if Super Admin can revert a denial back to pending
         $canRevertDenial = $user->can('revertDenial', $leaveRequest);
@@ -1117,6 +1123,7 @@ class LeaveRequestController extends Controller
             'canCancel' => ($leaveRequest->canBeCancelled() && $leaveRequest->user_id === $user->id),
             'canAdminCancel' => $canAdminCancel,
             'canEditApproved' => $canEditApproved,
+            'canEditDayStatuses' => $canEditDayStatuses,
             'canRevertDenial' => $canRevertDenial,
             'hasUserApproved' => $hasUserApproved,
             'canTlApprove' => $canTlApprove,
@@ -2746,9 +2753,9 @@ class LeaveRequestController extends Controller
         $isTeamLead = $user->role === 'Team Lead';
         $isAdminOrHR = in_array($user->role, ['Admin', 'Super Admin', 'HR']);
 
-        // Team Lead can only partial deny if TL approval is required and not yet done
+        // Team Lead can only partial deny a managed agent's request while TL approval is still due
         if ($isTeamLead) {
-            if (! $leaveRequest->requiresTlApproval() || $leaveRequest->isTlApproved() || $leaveRequest->isTlRejected()) {
+            if (! $user->can('tlApprove', $leaveRequest)) {
                 return back()->withErrors(['error' => 'You cannot partially deny this request.']);
             }
         } elseif ($isAdminOrHR) {

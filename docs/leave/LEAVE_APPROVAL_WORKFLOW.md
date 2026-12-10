@@ -22,6 +22,7 @@ Leave requests move through a **three-party** approval chain.
     │
     ├─ requires_tl_approval = true
     │   ├→ [TL Rejects] → denied (tl_rejected = true)
+    │   ├→ [Admin, HR or Super Admin Denies] → denied (final, TL step skipped)
     │   └→ [TL Approves] → still pending, ready for Stage 2
     │
     └─ requires_tl_approval = false  OR  TL has approved
@@ -271,6 +272,13 @@ leave_credits (user_id = 5, year = 2025):
 ### Step 2b: Denial (HR/Admin)
 **File:** `LeaveRequestController@deny`
 
+Denial is available to Admin, HR and Super Admin (`leave.deny`) at **any pending stage**:
+
+- Before the Team Lead has reviewed the request. The denial is final and the TL step is skipped (`tl_approved_by` stays `NULL`, `tl_rejected` stays `false`).
+- After the reviewer has already approved their own Admin/HR slot, as long as the request is still pending.
+
+Approve and Partial Approve still wait for Team Lead approval.
+
 ```php
 public function deny(Request $request, LeaveRequest $leaveRequest)
 {
@@ -463,18 +471,21 @@ Result: Error - "Cannot cancel this leave request"
 
 ## Authorization Matrix
 
-| Action | Employee (Own) | Team Lead (Campaign) | Admin | HR | Super Admin |
-|--------|---------------|----------------------|-------|----|-------------|
+| Action | Employee (Own) | Team Lead | Admin | HR | Super Admin |
+|--------|---------------|-----------|-------|----|-------------|
 | Submit | ✅ | ✅ | ✅ | ✅ | ✅ |
 | View Own | ✅ | ✅ | ✅ | ✅ | ✅ |
-| View All | ❌ | ❌ | ✅ | ✅ | ✅ |
-| TL Approve / Reject | ❌ | ✅ (own campaign) | ❌ | ❌ | ❌ |
-| Admin Approve / Deny | ❌ | ❌ | ✅ | ❌ | ✅ |
-| HR Approve / Deny | ❌ | ❌ | ❌ | ✅ | ✅ |
+| View All | ❌ | ❌ (own + managed agents) | ✅ | ✅ | ✅ |
+| TL Approve / Reject / Partial Approve | ❌ | ✅ (managed agents) | ❌ | ❌ | ❌ |
+| Admin Approve (after TL) | ❌ | ❌ | ✅ | ❌ | ✅ |
+| HR Approve (after TL) | ❌ | ❌ | ❌ | ✅ | ❌ |
+| Deny (any pending stage, incl. before TL) | ❌ | ❌ | ✅ | ✅ | ✅ |
+| Force Approve (skips TL + HR) | ❌ | ❌ | ❌ | ❌ | ✅ |
 | Edit Pending (before HR/Admin approval) | ✅ | ❌ | ✅ | ✅ | ✅ |
 | Edit Pending (after HR/Admin approval) | ❌ | ❌ | ✅ | ✅ | ✅ |
-| Cancel Pending | ✅ | ❌ | ❌ | ❌ | ❌ |
-| Cancel Approved (Future) | ✅ | ❌ | ❌ | ❌ | ❌ |
+| Edit Day Statuses (approved) | ❌ | ❌ | ✅ (until end date) | ✅ (until end date) | ✅ |
+| Cancel Pending | ✅ | ✅ (own + managed agents) | ✅ | ✅ | ✅ |
+| Cancel Approved (Future) | ✅ (not yet started) | ✅ (own + managed agents) | ✅ | ✅ | ✅ |
 | Cancel Approved (Past) | ❌ | ❌ | ❌ | ❌ | ❌ |
 
 ---

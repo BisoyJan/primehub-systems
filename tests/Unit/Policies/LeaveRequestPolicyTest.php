@@ -2,6 +2,8 @@
 
 namespace Tests\Unit\Policies;
 
+use App\Models\Campaign;
+use App\Models\EmployeeSchedule;
 use App\Models\LeaveRequest;
 use App\Models\User;
 use App\Policies\LeaveRequestPolicy;
@@ -466,8 +468,7 @@ class LeaveRequestPolicyTest extends TestCase
     #[Test]
     public function cancel_approved_allows_team_lead_for_future_date(): void
     {
-        $tl = User::factory()->create(['role' => 'Team Lead']);
-        $otherUser = User::factory()->create(['role' => 'Agent']);
+        [$tl, $otherUser] = $this->createTeamLeadWithManagedAgent();
         $leaveRequest = LeaveRequest::factory()->create([
             'user_id' => $otherUser->id,
             'status' => 'approved',
@@ -476,6 +477,54 @@ class LeaveRequestPolicyTest extends TestCase
         ]);
 
         $this->assertTrue($this->policy->cancelApproved($tl, $leaveRequest));
+    }
+
+    #[Test]
+    public function team_lead_cancel_is_limited_to_own_and_managed_agents(): void
+    {
+        [$tl, $managedAgent] = $this->createTeamLeadWithManagedAgent();
+        $unmanagedAgent = User::factory()->create(['role' => 'Agent', 'is_approved' => true]);
+
+        $managedPending = LeaveRequest::factory()->create(['user_id' => $managedAgent->id, 'status' => 'pending']);
+        $ownOngoingApproved = LeaveRequest::factory()->create([
+            'user_id' => $tl->id,
+            'status' => 'approved',
+            'start_date' => now()->subDay(),
+            'end_date' => now()->addDays(2),
+        ]);
+        $unmanagedPending = LeaveRequest::factory()->create(['user_id' => $unmanagedAgent->id, 'status' => 'pending']);
+        $unmanagedApproved = LeaveRequest::factory()->create([
+            'user_id' => $unmanagedAgent->id,
+            'status' => 'approved',
+            'start_date' => now()->addDays(3),
+            'end_date' => now()->addDays(5),
+        ]);
+
+        $this->assertTrue($this->policy->cancel($tl, $managedPending));
+        $this->assertTrue($this->policy->cancel($tl, $ownOngoingApproved));
+        $this->assertFalse($this->policy->cancel($tl, $unmanagedPending));
+        $this->assertFalse($this->policy->cancel($tl, $unmanagedApproved));
+        $this->assertFalse($this->policy->cancelApproved($tl, $unmanagedApproved));
+    }
+
+    /**
+     * @return array{0: User, 1: User}
+     */
+    private function createTeamLeadWithManagedAgent(): array
+    {
+        $campaign = Campaign::factory()->create();
+
+        $teamLead = User::factory()->create(['role' => 'Team Lead', 'is_approved' => true]);
+        $teamLead->campaigns()->sync([$campaign->id]);
+
+        $agent = User::factory()->create(['role' => 'Agent', 'is_approved' => true]);
+        EmployeeSchedule::factory()->create([
+            'user_id' => $agent->id,
+            'campaign_id' => $campaign->id,
+            'is_active' => true,
+        ]);
+
+        return [$teamLead, $agent];
     }
 
     #[Test]

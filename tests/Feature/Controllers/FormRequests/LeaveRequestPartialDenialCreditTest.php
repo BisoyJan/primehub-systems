@@ -8,6 +8,7 @@ use App\Models\LeaveCredit;
 use App\Models\LeaveRequest;
 use App\Models\Site;
 use App\Models\User;
+use App\Services\LeaveCreditService;
 use Illuminate\Foundation\Http\Middleware\ValidateCsrfToken;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Mail;
@@ -59,6 +60,9 @@ class LeaveRequestPartialDenialCreditTest extends TestCase
             'is_approved' => true,
             'hired_date' => now()->subYear(),
         ]);
+
+        // The Team Lead may only act on agents in a campaign they handle.
+        $this->teamLead->campaigns()->sync([$this->employee->activeSchedule->campaign_id]);
     }
 
     protected function createUserWithSchedule(array $overrides = []): User
@@ -429,7 +433,7 @@ class LeaveRequestPartialDenialCreditTest extends TestCase
     #[Test]
     public function check_sl_credit_deduction_uses_approved_days_when_partial_denial(): void
     {
-        $service = app(\App\Services\LeaveCreditService::class);
+        $service = app(LeaveCreditService::class);
 
         // Give employee 1.25 credits
         $this->createLeaveCredits($this->employee, 1.25, 0);
@@ -458,7 +462,7 @@ class LeaveRequestPartialDenialCreditTest extends TestCase
     #[Test]
     public function check_sl_credit_deduction_uses_days_requested_when_no_partial_denial(): void
     {
-        $service = app(\App\Services\LeaveCreditService::class);
+        $service = app(LeaveCreditService::class);
 
         // Give employee 2.50 credits
         $this->createLeaveCredits($this->employee, 1.25, 0, 1);
@@ -487,7 +491,7 @@ class LeaveRequestPartialDenialCreditTest extends TestCase
     #[Test]
     public function check_sl_credit_deduction_handles_insufficient_credits_with_partial_denial(): void
     {
-        $service = app(\App\Services\LeaveCreditService::class);
+        $service = app(LeaveCreditService::class);
 
         // Give employee only 0.50 credits
         $this->createLeaveCredits($this->employee, 0.50, 0);

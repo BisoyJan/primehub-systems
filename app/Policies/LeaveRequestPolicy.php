@@ -211,9 +211,10 @@ class LeaveRequestPolicy
             return false;
         }
 
-        // Privileged roles: Super Admin, Admin, HR, Team Lead
-        // Can cancel any leave request (pending or approved with future/current dates) with leave.cancel permission
-        if (in_array($user->role, ['Super Admin', 'Admin', 'HR', 'Team Lead'])) {
+        // Privileged roles: Super Admin, Admin, HR can cancel any leave request (pending or
+        // approved with future/current dates) with leave.cancel permission.
+        // Team Lead has the same privilege only for their own or managed agents' requests.
+        if ($this->hasPrivilegedCancelScope($user, $leaveRequest)) {
             if (in_array($leaveRequest->status, ['pending', 'approved'])) {
                 return $this->permissionService->userHasPermission($user, 'leave.cancel');
             }
@@ -260,9 +261,28 @@ class LeaveRequestPolicy
             return false;
         }
 
-        // Super Admin, Admin, HR, and Team Lead can cancel approved leaves (future/current dates only)
-        return in_array($user->role, ['Super Admin', 'Admin', 'HR', 'Team Lead']) &&
+        // Super Admin, Admin, HR, and Team Lead (own/managed agents only) can cancel
+        // approved leaves (future/current dates only)
+        return $this->hasPrivilegedCancelScope($user, $leaveRequest) &&
                $this->permissionService->userHasPermission($user, 'leave.cancel');
+    }
+
+    /**
+     * Determine whether the user's role may cancel this request as a privileged role.
+     * Team Leads are limited to their own requests and those of agents they manage.
+     */
+    protected function hasPrivilegedCancelScope(User $user, LeaveRequest $leaveRequest): bool
+    {
+        if (in_array($user->role, ['Super Admin', 'Admin', 'HR'])) {
+            return true;
+        }
+
+        if ($user->role !== 'Team Lead') {
+            return false;
+        }
+
+        return (int) $leaveRequest->user_id === (int) $user->id
+            || in_array((int) $leaveRequest->user_id, $user->getManagedAgentIds(), true);
     }
 
     /**

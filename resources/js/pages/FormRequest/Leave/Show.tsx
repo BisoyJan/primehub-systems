@@ -284,6 +284,7 @@ interface Props {
     userRole: string;
     canAdminCancel?: boolean;
     canEditApproved?: boolean;
+    canEditDayStatuses?: boolean;
     canRevertDenial?: boolean;
     canViewMedicalCert?: boolean;
     earlierConflicts?: EarlierConflict[];
@@ -335,6 +336,7 @@ export default function Show({
     isSuperAdmin = false,
     canAdminCancel = false,
     canEditApproved = false,
+    canEditDayStatuses = false,
     canRevertDenial = false,
     canViewMedicalCert = false,
     earlierConflicts = [],
@@ -582,6 +584,10 @@ export default function Show({
         leaveRequest.status === 'pending' &&
         !hasUserApproved &&
         (!leaveRequest.requires_tl_approval || isTlApproved);
+
+    // Denial is final at any pending stage: it does not wait for the Team Lead
+    // and stays available after this role has approved its own slot.
+    const canUserDeny = isAdmin && leaveRequest.status === 'pending';
 
     const handleApprove = () => {
         // For SL/VL/SPL, include per-day statuses in the approval data
@@ -1306,18 +1312,6 @@ export default function Show({
                                         </span>
                                     </Button>
                                 </Can>
-                                <Can permission="leave.approve">
-                                    <Button
-                                        variant="destructive"
-                                        size="sm"
-                                        onClick={() => setShowDenyDialog(true)}
-                                    >
-                                        <X className="mr-1 h-4 w-4" />
-                                        <span className="hidden sm:inline">
-                                            Deny
-                                        </span>
-                                    </Button>
-                                </Can>
                                 {/* Partial Deny - Only show for multi-day requests */}
                                 {workDays.length > 1 && (
                                     <Can permission="leave.approve">
@@ -1340,6 +1334,20 @@ export default function Show({
                                     </Can>
                                 )}
                             </>
+                        )}
+                        {canUserDeny && (
+                            <Can permission="leave.deny">
+                                <Button
+                                    variant="destructive"
+                                    size="sm"
+                                    onClick={() => setShowDenyDialog(true)}
+                                >
+                                    <X className="mr-1 h-4 w-4" />
+                                    <span className="hidden sm:inline">
+                                        Deny
+                                    </span>
+                                </Button>
+                            </Can>
                         )}
                         {/* Super Admin Force Approve Button - Shows when pending and not fully approved */}
                         {isSuperAdmin &&
@@ -2043,7 +2051,7 @@ export default function Show({
                                             Per-Day Status Breakdown
                                         </p>
                                         {isAdmin &&
-                                            canEditApproved &&
+                                            canEditDayStatuses &&
                                             hasDayStatuses && (
                                                 <Button
                                                     variant="outline"
@@ -2058,7 +2066,7 @@ export default function Show({
                                                 </Button>
                                             )}
                                     </div>
-                                    {canEditApproved && loaCreditReminder}
+                                    {canEditDayStatuses && loaCreditReminder}
                                     <DayStatusAssignment
                                         dayStatuses={[]}
                                         onChange={() => {}}

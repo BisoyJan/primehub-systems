@@ -819,6 +819,9 @@ class LeaveCreditServiceTest extends TestCase
     #[Test]
     public function it_excludes_bl_from_pending_credits_calculation(): void
     {
+        // Mid-year so the requests filed weeks ahead stay inside the queried year.
+        $this->travelTo(Carbon::create(now()->year, 6, 15));
+
         $user = User::factory()->create([
             'role' => 'Agent',
             'hired_date' => Carbon::now()->subYear(),

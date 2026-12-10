@@ -403,6 +403,99 @@ class LeaveRequestControllerTest extends TestCase
     }
 
     #[Test]
+    #[TestWith(['Super Admin'])]
+    #[TestWith(['Admin'])]
+    #[TestWith(['HR'])]
+    public function it_allows_denying_a_request_still_awaiting_team_lead_approval(string $role): void
+    {
+        $reviewer = User::factory()->create(['role' => $role, 'is_approved' => true]);
+        $leaveRequest = LeaveRequest::factory()->requiresTlApproval()->create([
+            'user_id' => $this->createAgentWithSchedule()->id,
+            'leave_type' => 'VL',
+        ]);
+
+        $this->actingAs($reviewer)
+            ->post(route('leave-requests.deny', $leaveRequest), [
+                'review_notes' => 'Denied before Team Lead review.',
+            ])
+            ->assertRedirect(route('leave-requests.show', $leaveRequest));
+
+        $leaveRequest->refresh();
+        $this->assertSame('denied', $leaveRequest->status);
+        $this->assertSame($reviewer->id, $leaveRequest->reviewed_by);
+        $this->assertNull($leaveRequest->tl_approved_by);
+        $this->assertFalse((bool) $leaveRequest->tl_rejected);
+    }
+
+    #[Test]
+    public function it_allows_admin_to_deny_after_approving_their_own_slot(): void
+    {
+        $admin = User::factory()->create(['role' => 'Admin', 'is_approved' => true]);
+        $leaveRequest = LeaveRequest::factory()->adminApproved($admin)->create([
+            'user_id' => $this->createAgentWithSchedule()->id,
+            'leave_type' => 'VL',
+        ]);
+
+        $this->actingAs($admin)
+            ->post(route('leave-requests.deny', $leaveRequest), [
+                'review_notes' => 'Reversing my earlier approval.',
+            ])
+            ->assertRedirect(route('leave-requests.show', $leaveRequest));
+
+        $this->assertSame('denied', $leaveRequest->fresh()->status);
+    }
+
+    #[Test]
+    public function it_blocks_team_lead_from_partially_approving_an_unmanaged_agents_request(): void
+    {
+        $teamLead = $this->createAgentWithSchedule(['role' => 'Team Lead']);
+        $unmanagedAgent = $this->createAgentWithSchedule();
+        $startDate = now()->addWeeks(3)->startOfWeek();
+
+        $leaveRequest = LeaveRequest::factory()->requiresTlApproval()->create([
+            'user_id' => $unmanagedAgent->id,
+            'leave_type' => 'VL',
+            'start_date' => $startDate->format('Y-m-d'),
+            'end_date' => $startDate->copy()->addDay()->format('Y-m-d'),
+            'days_requested' => 2,
+        ]);
+
+        $this->actingAs($teamLead)
+            ->post(route('leave-requests.partial-deny', $leaveRequest), [
+                'denied_dates' => [$startDate->copy()->addDay()->format('Y-m-d')],
+                'denial_reason' => 'Not my agent, should be rejected.',
+            ])
+            ->assertSessionHasErrors('error');
+
+        $leaveRequest->refresh();
+        $this->assertFalse((bool) $leaveRequest->has_partial_denial);
+        $this->assertNull($leaveRequest->tl_approved_by);
+    }
+
+    #[Test]
+    #[TestWith([5, true])]
+    #[TestWith([-5, false])]
+    public function hr_can_edit_day_statuses_of_approved_leave_until_it_ends(int $endsInDays, bool $expected): void
+    {
+        $hr = User::factory()->create(['role' => 'HR', 'is_approved' => true]);
+        $leaveRequest = LeaveRequest::factory()->fullyApproved()->create([
+            'user_id' => $this->createAgentWithSchedule()->id,
+            'leave_type' => 'SL',
+            'start_date' => now()->addDays($endsInDays - 1)->format('Y-m-d'),
+            'end_date' => now()->addDays($endsInDays)->format('Y-m-d'),
+            'days_requested' => 2,
+        ]);
+
+        $this->actingAs($hr)
+            ->get(route('leave-requests.show', $leaveRequest))
+            ->assertInertia(fn ($page) => $page
+                ->component('FormRequest/Leave/Show')
+                ->where('canEditDayStatuses', $expected)
+                ->where('canEditApproved', false)
+            );
+    }
+
+    #[Test]
     public function it_allows_user_to_cancel_own_pending_request()
     {
         $user = $this->createAgentWithSchedule();
