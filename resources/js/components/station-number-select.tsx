@@ -19,7 +19,8 @@ import { useMemo, useState } from 'react';
 export interface StationOption {
     site_id: number;
     station_number: string;
-    has_pc: boolean;
+    /** Omit where empty stations are listed anyway; false shows a "No PC" tag. */
+    has_pc?: boolean;
 }
 
 interface StationNumberSelectProps {
@@ -54,7 +55,7 @@ export function StationNumberSelect({
             hasPcByNumber.set(
                 station.station_number,
                 (hasPcByNumber.get(station.station_number) ?? false) ||
-                    station.has_pc,
+                    station.has_pc !== false,
             );
         }
 

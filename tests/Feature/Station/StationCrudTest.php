@@ -354,6 +354,52 @@ class StationCrudTest extends TestCase
     }
 
     #[Test]
+    public function station_index_filters_station_number_range_within_the_selected_site(): void
+    {
+        $otherSite = Site::factory()->create(['name' => 'Other Site']);
+
+        foreach (['5E', '6E', '7E', '8E', '9E'] as $stationNumber) {
+            Station::factory()->create(['site_id' => $this->site->id, 'station_number' => $stationNumber]);
+        }
+        Station::factory()->create(['site_id' => $otherSite->id, 'station_number' => '7E']);
+
+        $response = $this->actingAs($this->admin)->get(route('stations.index', [
+            'site' => $this->site->id,
+            'station_number_from' => '6E',
+            'station_number_to' => '8E',
+        ]));
+
+        $response->assertInertia(fn (Assert $page) => $page
+            ->component('Station/Index')
+            ->where('stations.data', fn ($stations) => collect($stations)
+                ->pluck('station_number')
+                ->sort()
+                ->values()
+                ->all() === ['6E', '7E', '8E']
+            )
+        );
+    }
+
+    #[Test]
+    public function station_index_ignores_station_number_range_without_a_site(): void
+    {
+        foreach (['5E', '6E', '7E'] as $stationNumber) {
+            Station::factory()->create(['site_id' => $this->site->id, 'station_number' => $stationNumber]);
+        }
+
+        $response = $this->actingAs($this->admin)->get(route('stations.index', [
+            'station_number_from' => '6',
+            'station_number_to' => '6',
+        ]));
+
+        $response->assertInertia(fn (Assert $page) => $page
+            ->component('Station/Index')
+            ->has('stations.data', 3)
+            ->where('allStations.0.site_id', $this->site->id)
+        );
+    }
+
+    #[Test]
     public function station_index_can_be_filtered_by_campaign(): void
     {
         $campaign1 = Campaign::factory()->create(['name' => 'Campaign 1']);

@@ -66,7 +66,7 @@ import {
     RefreshCw,
     X,
 } from 'lucide-react';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 
 // New reusable components and hooks
@@ -75,6 +75,7 @@ import { LoadingOverlay } from '@/components/LoadingOverlay';
 import { PageHeader } from '@/components/PageHeader';
 import { TableSkeleton } from '@/components/TableSkeleton';
 import { Can } from '@/components/authorization';
+import { StationNumberSelect } from '@/components/station-number-select';
 import {
     useFlashMessage,
     usePageLoading,
@@ -157,6 +158,7 @@ interface Filters {
 
 interface StationOption {
     id: number;
+    site_id: number;
     label: string;
 }
 
@@ -472,13 +474,22 @@ export default function StationIndex() {
     const [processorSearchQuery, setProcessorSearchQuery] = useState('');
     const [isProcessorPopoverOpen, setIsProcessorPopoverOpen] = useState(false);
 
-    // Station number range filter state
+    // Station number range filter state (only meaningful within a site)
     const [stationNumberFrom, setStationNumberFrom] = useState(
-        urlParams.get('station_number_from') ?? '',
+        urlParams.get('site')
+            ? (urlParams.get('station_number_from') ?? '')
+            : '',
     );
     const [stationNumberTo, setStationNumberTo] = useState(
-        urlParams.get('station_number_to') ?? '',
+        urlParams.get('site') ? (urlParams.get('station_number_to') ?? '') : '',
     );
+
+    // Station numbers repeat across sites, so the range is re-picked per site
+    const handleSiteChange = (value: string) => {
+        setSiteFilter(value);
+        setStationNumberFrom('');
+        setStationNumberTo('');
+    };
     const filteredProcessorOptions = useMemo(() => {
         const opts = filters.processors ?? [];
         if (!processorSearchQuery) return opts;
@@ -676,6 +687,15 @@ export default function StationIndex() {
         return allStations.filter((s) => s.label.toLowerCase().includes(lower));
     }, [allStations, stationSearchQuery]);
 
+    const stationNumberOptions = useMemo(
+        () =>
+            allStations.map((station) => ({
+                site_id: station.site_id,
+                station_number: station.label,
+            })),
+        [allStations],
+    );
+
     const handleToggleStationSelect = (stationId: number) => {
         setSelectedFilterStationIds((prev) =>
             prev.includes(stationId)
@@ -690,24 +710,36 @@ export default function StationIndex() {
         );
     };
 
-    const applyFilters = () => {
+    const buildFilterParams = useCallback(() => {
         const params: RequestPayload = {};
         if (selectedFilterStationIds.length > 0)
             params.station_ids = selectedFilterStationIds;
-        if (siteFilter && siteFilter !== 'all') params.site = siteFilter;
+        if (siteFilter && siteFilter !== 'all') {
+            params.site = siteFilter;
+            if (stationNumberFrom)
+                params.station_number_from = stationNumberFrom;
+            if (stationNumberTo) params.station_number_to = stationNumberTo;
+        }
         if (campaignFilter && campaignFilter !== 'all')
             params.campaign = campaignFilter;
         if (statusFilter && statusFilter !== 'all')
             params.status = statusFilter;
         if (selectedFilterProcessorIds.length > 0)
             params.processor_ids = selectedFilterProcessorIds;
-        const from = parseInt(stationNumberFrom, 10);
-        const to = parseInt(stationNumberTo, 10);
-        if (!isNaN(from) && from > 0) params.station_number_from = from;
-        if (!isNaN(to) && to > 0) params.station_number_to = to;
+        return params;
+    }, [
+        selectedFilterStationIds,
+        siteFilter,
+        stationNumberFrom,
+        stationNumberTo,
+        campaignFilter,
+        statusFilter,
+        selectedFilterProcessorIds,
+    ]);
 
+    const applyFilters = () => {
         setLoading(true);
-        router.get(stationsIndexRoute().url, params, {
+        router.get(stationsIndexRoute().url, buildFilterParams(), {
             preserveState: true,
             preserveScroll: true,
             onSuccess: () => setLastRefresh(new Date()),
@@ -752,16 +784,7 @@ export default function StationIndex() {
         if (!autoRefreshEnabled) return;
 
         const interval = setInterval(() => {
-            const params: RequestPayload = {};
-            if (selectedFilterStationIds.length > 0)
-                params.station_ids = selectedFilterStationIds;
-            if (siteFilter && siteFilter !== 'all') params.site = siteFilter;
-            if (campaignFilter && campaignFilter !== 'all')
-                params.campaign = campaignFilter;
-            if (statusFilter && statusFilter !== 'all')
-                params.status = statusFilter;
-
-            router.get(stationsIndexRoute().url, params, {
+            router.get(stationsIndexRoute().url, buildFilterParams(), {
                 preserveState: true,
                 preserveScroll: true,
                 replace: true,
@@ -771,13 +794,7 @@ export default function StationIndex() {
         }, 30000);
 
         return () => clearInterval(interval);
-    }, [
-        autoRefreshEnabled,
-        selectedFilterStationIds,
-        siteFilter,
-        campaignFilter,
-        statusFilter,
-    ]);
+    }, [autoRefreshEnabled, buildFilterParams]);
 
     const handleDelete = (stationId: number) => {
         setLoading(true);
@@ -1093,48 +1110,11 @@ export default function StationIndex() {
 
                             <div className="space-y-1.5">
                                 <Label className="text-xs text-muted-foreground">
-                                    Station #
-                                </Label>
-                                <div className="flex items-center gap-1.5">
-                                    <input
-                                        type="number"
-                                        min={1}
-                                        placeholder="From"
-                                        value={stationNumberFrom}
-                                        onChange={(e) =>
-                                            setStationNumberFrom(e.target.value)
-                                        }
-                                        onKeyDown={(e) =>
-                                            e.key === 'Enter' && applyFilters()
-                                        }
-                                        className="h-9 w-full rounded-md border border-input bg-background px-2 text-sm ring-offset-background focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-                                    />
-                                    <span className="shrink-0 text-sm text-muted-foreground">
-                                        –
-                                    </span>
-                                    <input
-                                        type="number"
-                                        min={1}
-                                        placeholder="To"
-                                        value={stationNumberTo}
-                                        onChange={(e) =>
-                                            setStationNumberTo(e.target.value)
-                                        }
-                                        onKeyDown={(e) =>
-                                            e.key === 'Enter' && applyFilters()
-                                        }
-                                        className="h-9 w-full rounded-md border border-input bg-background px-2 text-sm ring-offset-background focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-                                    />
-                                </div>
-                            </div>
-
-                            <div className="space-y-1.5">
-                                <Label className="text-xs text-muted-foreground">
                                     Site
                                 </Label>
                                 <Select
                                     value={siteFilter}
-                                    onValueChange={setSiteFilter}
+                                    onValueChange={handleSiteChange}
                                 >
                                     <SelectTrigger className="w-full">
                                         <SelectValue placeholder="All sites" />
@@ -1153,6 +1133,46 @@ export default function StationIndex() {
                                         ))}
                                     </SelectContent>
                                 </Select>
+                            </div>
+
+                            <div className="space-y-1.5">
+                                <Label className="text-xs text-muted-foreground">
+                                    Station #
+                                    {siteFilter === 'all' && (
+                                        <span className="ml-1 font-normal">
+                                            (select a site first)
+                                        </span>
+                                    )}
+                                </Label>
+                                <div className="flex items-center gap-1.5">
+                                    <StationNumberSelect
+                                        stations={stationNumberOptions}
+                                        siteId={
+                                            siteFilter === 'all'
+                                                ? null
+                                                : siteFilter
+                                        }
+                                        value={stationNumberFrom}
+                                        onChange={setStationNumberFrom}
+                                        placeholder="From"
+                                        className="min-w-0 flex-1"
+                                    />
+                                    <span className="shrink-0 text-sm text-muted-foreground">
+                                        –
+                                    </span>
+                                    <StationNumberSelect
+                                        stations={stationNumberOptions}
+                                        siteId={
+                                            siteFilter === 'all'
+                                                ? null
+                                                : siteFilter
+                                        }
+                                        value={stationNumberTo}
+                                        onChange={setStationNumberTo}
+                                        placeholder="To"
+                                        className="min-w-0 flex-1"
+                                    />
+                                </div>
                             </div>
 
                             <div className="space-y-1.5">

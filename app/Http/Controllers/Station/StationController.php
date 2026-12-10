@@ -285,16 +285,19 @@ class StationController extends Controller
             ->filterByStatus($request->query('status'))
             ->filterByProcessors($this->normalizeIdArray($request->input('processor_ids')));
 
-        // Filter by station number range
-        $stationNumberFrom = $request->input('station_number_from');
-        $stationNumberTo = $request->input('station_number_to');
+        // Station numbers repeat across sites, so the range only applies inside the selected site.
+        // Values like "6E" compare by their digits, matching the station_number expression below.
+        if ($request->filled('site')) {
+            $stationNumberFrom = $this->stationNumberDigits($request->input('station_number_from'));
+            $stationNumberTo = $this->stationNumberDigits($request->input('station_number_to'));
 
-        if (is_numeric($stationNumberFrom) && (int) $stationNumberFrom > 0) {
-            $query->whereRaw("CAST(REGEXP_REPLACE(station_number, '[^0-9]', '') AS UNSIGNED) >= ?", [(int) $stationNumberFrom]);
-        }
+            if ($stationNumberFrom !== null) {
+                $query->whereRaw("CAST(REGEXP_REPLACE(station_number, '[^0-9]', '') AS UNSIGNED) >= ?", [$stationNumberFrom]);
+            }
 
-        if (is_numeric($stationNumberTo) && (int) $stationNumberTo > 0) {
-            $query->whereRaw("CAST(REGEXP_REPLACE(station_number, '[^0-9]', '') AS UNSIGNED) <= ?", [(int) $stationNumberTo]);
+            if ($stationNumberTo !== null) {
+                $query->whereRaw("CAST(REGEXP_REPLACE(station_number, '[^0-9]', '') AS UNSIGNED) <= ?", [$stationNumberTo]);
+            }
         }
 
         $query->orderBy('id', 'desc');
@@ -331,12 +334,13 @@ class StationController extends Controller
         })->toArray();
 
         // All stations for multi-select dropdown (lightweight, numerically sorted)
-        $allStations = Station::select('id', 'station_number')
+        $allStations = Station::select('id', 'site_id', 'station_number')
             ->orderByRaw("CAST(REGEXP_REPLACE(station_number, '[^0-9]', '') AS UNSIGNED)")
             ->orderBy('station_number')
             ->get()
             ->map(fn ($s) => [
                 'id' => $s->id,
+                'site_id' => $s->site_id,
                 'label' => $s->station_number,
             ]);
 
@@ -778,6 +782,20 @@ class StationController extends Controller
         }
 
         return array_values(array_filter(array_map('intval', $value), fn ($id) => $id > 0));
+    }
+
+    /**
+     * Numeric value of a station number range bound (e.g. "6E" or "6" => 6), or null when it has none.
+     */
+    private function stationNumberDigits(mixed $value): ?int
+    {
+        if (! is_scalar($value)) {
+            return null;
+        }
+
+        $digits = preg_replace('/\D/', '', (string) $value);
+
+        return $digits !== '' && (int) $digits > 0 ? (int) $digits : null;
     }
 
     private function getFormattedPcSpecs()
