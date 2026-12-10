@@ -50,6 +50,10 @@ import { Can } from '@/components/authorization';
 import { DeleteConfirmDialog } from '@/components/DeleteConfirmDialog';
 import { LoadingOverlay } from '@/components/LoadingOverlay';
 import { PageHeader } from '@/components/PageHeader';
+import {
+    StationNumberSelect,
+    StationOption,
+} from '@/components/station-number-select';
 import { TableSkeleton } from '@/components/TableSkeleton';
 import {
     useFlashMessage,
@@ -123,6 +127,7 @@ interface Filters {
 interface IndexProps {
     maintenances: PaginatedMaintenances;
     sites: Site[];
+    stations: StationOption[];
     filters?: Filters;
     allMatchingIds: number[];
 }
@@ -130,6 +135,7 @@ interface IndexProps {
 export default function Index({
     maintenances,
     sites,
+    stations,
     filters = {},
     allMatchingIds,
 }: IndexProps) {
@@ -151,8 +157,12 @@ export default function Index({
     const [assignmentFilter, setAssignmentFilter] = useState(
         filters.assignment || 'assigned',
     );
-    const [stationFrom, setStationFrom] = useState(filters.station_from || '');
-    const [stationTo, setStationTo] = useState(filters.station_to || '');
+    const [stationFrom, setStationFrom] = useState(
+        filters.site ? filters.station_from || '' : '',
+    );
+    const [stationTo, setStationTo] = useState(
+        filters.site ? filters.station_to || '' : '',
+    );
     const [isFilterLoading, setIsFilterLoading] = useState(false);
     const [isMutating, setIsMutating] = useState(false);
     const [lastRefresh, setLastRefresh] = useState<Date>(new Date());
@@ -335,6 +345,13 @@ export default function Index({
         });
     };
 
+    // Station numbers repeat across sites, so the range is re-picked per site
+    const handleSiteChange = (value: string) => {
+        setSiteFilter(value);
+        setStationFrom('');
+        setStationTo('');
+    };
+
     const buildFilterParams = useCallback(() => {
         const params: Record<string, string> = {};
         if (search.trim()) {
@@ -345,15 +362,15 @@ export default function Index({
         }
         if (siteFilter !== 'all') {
             params.site = siteFilter;
+            if (stationFrom) {
+                params.station_from = stationFrom;
+            }
+            if (stationTo) {
+                params.station_to = stationTo;
+            }
         }
         if (assignmentFilter !== 'assigned') {
             params.assignment = assignmentFilter;
-        }
-        if (stationFrom.trim()) {
-            params.station_from = stationFrom.trim();
-        }
-        if (stationTo.trim()) {
-            params.station_to = stationTo.trim();
         }
         return params;
     }, [search, status, siteFilter, assignmentFilter, stationFrom, stationTo]);
@@ -555,43 +572,6 @@ export default function Index({
                             />
                         </div>
 
-                        <div className="flex items-center gap-1.5">
-                            <span className="shrink-0 text-xs text-muted-foreground">
-                                Station
-                            </span>
-                            <Input
-                                type="number"
-                                min="1"
-                                placeholder="From"
-                                value={stationFrom}
-                                onChange={(event) =>
-                                    setStationFrom(event.target.value)
-                                }
-                                onKeyDown={(event) =>
-                                    event.key === 'Enter' &&
-                                    handleApplyFilters()
-                                }
-                                className="w-20"
-                            />
-                            <span className="text-xs text-muted-foreground">
-                                –
-                            </span>
-                            <Input
-                                type="number"
-                                min="1"
-                                placeholder="To"
-                                value={stationTo}
-                                onChange={(event) =>
-                                    setStationTo(event.target.value)
-                                }
-                                onKeyDown={(event) =>
-                                    event.key === 'Enter' &&
-                                    handleApplyFilters()
-                                }
-                                className="w-20"
-                            />
-                        </div>
-
                         <Select
                             value={assignmentFilter}
                             onValueChange={setAssignmentFilter}
@@ -612,7 +592,7 @@ export default function Index({
 
                         <Select
                             value={siteFilter}
-                            onValueChange={setSiteFilter}
+                            onValueChange={handleSiteChange}
                         >
                             <SelectTrigger className="w-full sm:w-32">
                                 <SelectValue placeholder="All sites" />
@@ -629,6 +609,35 @@ export default function Index({
                                 ))}
                             </SelectContent>
                         </Select>
+
+                        <div className="flex items-center gap-1.5">
+                            <span className="shrink-0 text-xs text-muted-foreground">
+                                Station
+                            </span>
+                            <StationNumberSelect
+                                stations={stations}
+                                siteId={
+                                    siteFilter === 'all' ? null : siteFilter
+                                }
+                                value={stationFrom}
+                                onChange={setStationFrom}
+                                placeholder="From"
+                                className="w-28"
+                            />
+                            <span className="text-xs text-muted-foreground">
+                                –
+                            </span>
+                            <StationNumberSelect
+                                stations={stations}
+                                siteId={
+                                    siteFilter === 'all' ? null : siteFilter
+                                }
+                                value={stationTo}
+                                onChange={setStationTo}
+                                placeholder="To"
+                                className="w-28"
+                            />
+                        </div>
 
                         <Select value={status} onValueChange={setStatus}>
                             <SelectTrigger className="w-full sm:w-36">

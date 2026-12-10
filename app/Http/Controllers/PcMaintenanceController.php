@@ -7,8 +7,10 @@ use App\Http\Traits\RedirectsWithFlashMessages;
 use App\Models\PcMaintenance;
 use App\Models\PcSpec;
 use App\Models\Site;
+use App\Models\Station;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -37,30 +39,28 @@ class PcMaintenanceController extends Controller
             $query->where('status', $request->status);
         }
 
-        // Filter by site (via pc_spec -> stations -> site)
+        // Filter by site (via pc_spec -> stations -> site). The station range only
+        // applies inside the selected site because station numbers repeat across sites.
         if ($request->filled('site')) {
-            $query->whereHas('pcSpec.stations', fn ($q) => $q->where('site_id', $request->site));
+            $stationFrom = $request->filled('station_from') ? (int) $request->input('station_from') : null;
+            $stationTo = $request->filled('station_to') ? (int) $request->input('station_to') : null;
+
+            $query->whereHas('pcSpec.stations', function ($q) use ($request, $stationFrom, $stationTo) {
+                $q->where('site_id', $request->site);
+
+                // Numeric part of the station number (e.g., 1 to 20 for stations 1E-20E)
+                if ($stationFrom !== null) {
+                    $q->whereRaw('CAST(station_number AS UNSIGNED) >= ?', [$stationFrom]);
+                }
+                if ($stationTo !== null) {
+                    $q->whereRaw('CAST(station_number AS UNSIGNED) <= ?', [$stationTo]);
+                }
+            });
         }
 
         // Filter by PC number
         if ($request->filled('search')) {
             $query->whereHas('pcSpec', fn ($q) => $q->where('pc_number', 'like', "%{$request->search}%"));
-        }
-
-        // Filter by station number range (e.g., 1 to 20 for stations 1E-20E)
-        if ($request->filled('station_from') || $request->filled('station_to')) {
-            $stationFrom = $request->input('station_from');
-            $stationTo = $request->input('station_to');
-
-            $query->whereHas('pcSpec.stations', function ($q) use ($stationFrom, $stationTo) {
-                if ($stationFrom !== null && $stationTo !== null) {
-                    $q->whereRaw('CAST(station_number AS UNSIGNED) BETWEEN ? AND ?', [(int) $stationFrom, (int) $stationTo]);
-                } elseif ($stationFrom !== null) {
-                    $q->whereRaw('CAST(station_number AS UNSIGNED) >= ?', [(int) $stationFrom]);
-                } elseif ($stationTo !== null) {
-                    $q->whereRaw('CAST(station_number AS UNSIGNED) <= ?', [(int) $stationTo]);
-                }
-            });
         }
 
         // Auto-update overdue statuses
@@ -96,6 +96,7 @@ class PcMaintenanceController extends Controller
         return Inertia::render('Computer/PcMaintenance/Index', [
             'maintenances' => $maintenances,
             'sites' => $sites,
+            'stations' => $this->stationOptions(),
             'filters' => $request->only(['status', 'search', 'site', 'assignment', 'station_from', 'station_to']),
             'allMatchingIds' => $allMatchingIds,
         ]);
@@ -134,7 +135,27 @@ class PcMaintenanceController extends Controller
         return Inertia::render('Computer/PcMaintenance/Create', [
             'pcSpecs' => $pcSpecs,
             'sites' => $sites,
+            'stations' => $this->stationOptions(),
         ]);
+    }
+
+    /**
+     * Station numbers of every site, used by the site-scoped station range filter.
+     * Stations without a PC are flagged so the filter can tell users why they never match.
+     *
+     * @return Collection<int, array{site_id: int, station_number: string, has_pc: bool}>
+     */
+    private function stationOptions(): Collection
+    {
+        return Station::query()
+            ->orderByRaw('CAST(station_number AS UNSIGNED)')
+            ->orderBy('station_number')
+            ->get(['site_id', 'station_number', 'pc_spec_id'])
+            ->map(fn (Station $station) => [
+                'site_id' => $station->site_id,
+                'station_number' => $station->station_number,
+                'has_pc' => $station->pc_spec_id !== null,
+            ]);
     }
 
     /**

@@ -292,6 +292,105 @@ class PcMaintenanceTest extends TestCase
     }
 
     #[Test]
+    public function it_filters_maintenance_by_station_range_within_the_selected_site()
+    {
+        $otherSite = Site::factory()->create();
+
+        foreach (['5E', '9E', '10E', '20E', '21E'] as $stationNumber) {
+            $this->createMaintenanceAtStation($this->site, $stationNumber);
+        }
+        // Same numbers repeat across sites, so this one must be left out
+        $this->createMaintenanceAtStation($otherSite, '12E');
+
+        // 9E is excluded: stations compare by their number, not alphabetically
+        $this->actingAs($this->admin)
+            ->get(route('pc-maintenance.index', [
+                'site' => $this->site->id,
+                'station_from' => '10E',
+                'station_to' => '20E',
+            ]))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->has('maintenances.data', 2)
+                ->where('maintenances.data.0.current_station.station_number', '10E')
+                ->where('maintenances.data.1.current_station.station_number', '20E')
+            );
+
+        $this->actingAs($this->admin)
+            ->get(route('pc-maintenance.index', [
+                'site' => $this->site->id,
+                'station_from' => '20E',
+            ]))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->has('maintenances.data', 2)
+                ->where('maintenances.data.0.current_station.station_number', '20E')
+                ->where('maintenances.data.1.current_station.station_number', '21E')
+            );
+
+        $this->actingAs($this->admin)
+            ->get(route('pc-maintenance.index', [
+                'site' => $this->site->id,
+                'station_to' => '9E',
+            ]))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->has('maintenances.data', 2)
+                ->where('maintenances.data.0.current_station.station_number', '5E')
+                ->where('maintenances.data.1.current_station.station_number', '9E')
+            );
+    }
+
+    #[Test]
+    public function it_ignores_the_station_range_when_no_site_is_selected()
+    {
+        $otherSite = Site::factory()->create();
+
+        $this->createMaintenanceAtStation($this->site, '5E');
+        $this->createMaintenanceAtStation($otherSite, '50E');
+
+        $this->actingAs($this->admin)
+            ->get(route('pc-maintenance.index', [
+                'station_from' => '10E',
+                'station_to' => '20E',
+            ]))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->has('maintenances.data', 2)
+            );
+    }
+
+    #[Test]
+    public function it_provides_station_numbers_for_the_station_range_filters()
+    {
+        $otherSite = Site::factory()->create();
+
+        Station::factory()->create(['site_id' => $this->site->id, 'station_number' => '10E']);
+        Station::factory()->create(['site_id' => $this->site->id, 'station_number' => '2E', 'pc_spec_id' => null]);
+        Station::factory()->create(['site_id' => $otherSite->id, 'station_number' => '1E']);
+
+        foreach (['pc-maintenance.index', 'pc-maintenance.create'] as $routeName) {
+            $this->actingAs($this->admin)
+                ->get(route($routeName))
+                ->assertOk()
+                ->assertInertia(fn (Assert $page) => $page
+                    ->where('stations', fn ($stations) => $stations
+                        ->where('site_id', $this->site->id)
+                        ->map(fn ($station) => [$station['station_number'], $station['has_pc']])
+                        ->values()
+                        ->all() === [[$this->station->station_number, true], ['2E', false], ['10E', true]]
+                    )
+                    ->where('stations', fn ($stations) => $stations
+                        ->where('site_id', $otherSite->id)
+                        ->pluck('station_number')
+                        ->values()
+                        ->all() === ['1E']
+                    )
+                );
+        }
+    }
+
+    #[Test]
     public function it_filters_maintenance_by_search()
     {
         PcMaintenance::factory()->create([
@@ -451,5 +550,18 @@ class PcMaintenanceTest extends TestCase
             ]);
 
         $response->assertForbidden();
+    }
+
+    private function createMaintenanceAtStation(Site $site, string $stationNumber): void
+    {
+        $pcSpec = PcSpec::factory()->create();
+
+        Station::factory()->create([
+            'site_id' => $site->id,
+            'station_number' => $stationNumber,
+            'pc_spec_id' => $pcSpec->id,
+        ]);
+
+        PcMaintenance::factory()->create(['pc_spec_id' => $pcSpec->id]);
     }
 }

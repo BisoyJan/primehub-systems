@@ -1,5 +1,8 @@
 import { PageHeader } from '@/components/PageHeader';
-import { SearchBar } from '@/components/SearchBar';
+import {
+    StationNumberSelect,
+    StationOption,
+} from '@/components/station-number-select';
 import { Button } from '@/components/ui/button';
 import {
     Card,
@@ -37,7 +40,7 @@ import {
 } from '@/routes/pc-maintenance';
 import { index as pcSpecsIndexRoute } from '@/routes/pcspecs';
 import { Head, router } from '@inertiajs/react';
-import { ArrowLeft, Calendar, Save } from 'lucide-react';
+import { ArrowLeft, Calendar, Save, Search } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { toast } from 'sonner';
 
@@ -55,7 +58,6 @@ interface CurrentStation {
 interface PcSpecItem {
     id: number;
     pc_number: string;
-    model: string;
     manufacturer: string;
     current_station: CurrentStation | null;
 }
@@ -63,6 +65,7 @@ interface PcSpecItem {
 interface CreateProps {
     pcSpecs: PcSpecItem[];
     sites: Site[];
+    stations: StationOption[];
 }
 
 interface FormData {
@@ -90,7 +93,7 @@ const addMonths = (dateString: string, months: number): string => {
     return formatLocalDate(date);
 };
 
-export default function Create({ pcSpecs, sites }: CreateProps) {
+export default function Create({ pcSpecs, sites, stations }: CreateProps) {
     const [loading, setLoading] = useState(false);
     const [selectedPcSpecIds, setSelectedPcSpecIds] = useState<number[]>([]);
     const [siteFilter, setSiteFilter] = useState<string>('all');
@@ -99,6 +102,13 @@ export default function Create({ pcSpecs, sites }: CreateProps) {
     const [search, setSearch] = useState('');
     const [stationFrom, setStationFrom] = useState('');
     const [stationTo, setStationTo] = useState('');
+
+    // Station numbers repeat across sites, so the range is re-picked per site
+    const handleSiteChange = (value: string) => {
+        setSiteFilter(value);
+        setStationFrom('');
+        setStationTo('');
+    };
 
     const today = formatLocalDate(new Date());
     const [formData, setFormData] = useState<FormData>({
@@ -153,14 +163,13 @@ export default function Create({ pcSpecs, sites }: CreateProps) {
             );
         }
 
-        // Filter by search (PC number or model)
-        if (search) {
+        // Filter by search (PC number or manufacturer)
+        const term = search.trim().toLowerCase();
+        if (term) {
             filtered = filtered.filter(
                 (pcSpec) =>
-                    pcSpec.pc_number
-                        .toLowerCase()
-                        .includes(search.toLowerCase()) ||
-                    pcSpec.model.toLowerCase().includes(search.toLowerCase()),
+                    pcSpec.pc_number.toLowerCase().includes(term) ||
+                    pcSpec.manufacturer.toLowerCase().includes(term),
             );
         }
 
@@ -289,12 +298,26 @@ export default function Create({ pcSpecs, sites }: CreateProps) {
                             <div className="flex flex-col gap-3 sm:flex-row">
                                 <div className="flex-1">
                                     <Label htmlFor="search">Search PC</Label>
-                                    <SearchBar
-                                        value={search}
-                                        onChange={setSearch}
-                                        onSubmit={(e) => e.preventDefault()}
-                                        placeholder="Search by PC number or model..."
-                                    />
+                                    {/* Not a nested <form>: that would submit natively and reload the page */}
+                                    <div className="relative">
+                                        <Search className="absolute top-2.5 left-2.5 h-4 w-4 text-muted-foreground" />
+                                        <Input
+                                            id="search"
+                                            type="search"
+                                            value={search}
+                                            onChange={(e) =>
+                                                setSearch(e.target.value)
+                                            }
+                                            onKeyDown={(e) => {
+                                                // Results filter as you type; Enter must not submit the maintenance form
+                                                if (e.key === 'Enter') {
+                                                    e.preventDefault();
+                                                }
+                                            }}
+                                            placeholder="Search by PC number or manufacturer..."
+                                            className="pl-8"
+                                        />
+                                    </div>
                                 </div>
                                 <div className="w-full sm:w-48">
                                     <Label htmlFor="assignment">
@@ -324,7 +347,7 @@ export default function Create({ pcSpecs, sites }: CreateProps) {
                                     <Label htmlFor="site">Filter by Site</Label>
                                     <Select
                                         value={siteFilter}
-                                        onValueChange={setSiteFilter}
+                                        onValueChange={handleSiteChange}
                                     >
                                         <SelectTrigger>
                                             <SelectValue placeholder="All sites" />
@@ -344,29 +367,42 @@ export default function Create({ pcSpecs, sites }: CreateProps) {
                                         </SelectContent>
                                     </Select>
                                 </div>
-                                <div className="w-full sm:w-48">
-                                    <Label>Station Range</Label>
+                                <div className="w-full sm:w-64">
+                                    <Label>
+                                        Station Range
+                                        {siteFilter === 'all' && (
+                                            <span className="ml-2 text-xs font-normal text-muted-foreground">
+                                                (Select a site first)
+                                            </span>
+                                        )}
+                                    </Label>
                                     <div className="flex items-center gap-2">
-                                        <Input
-                                            type="number"
-                                            min="1"
-                                            placeholder="From"
-                                            value={stationFrom}
-                                            onChange={(e) =>
-                                                setStationFrom(e.target.value)
+                                        <StationNumberSelect
+                                            stations={stations}
+                                            siteId={
+                                                siteFilter === 'all'
+                                                    ? null
+                                                    : siteFilter
                                             }
+                                            value={stationFrom}
+                                            onChange={setStationFrom}
+                                            placeholder="From"
+                                            className="min-w-0 flex-1"
                                         />
                                         <span className="text-sm text-muted-foreground">
                                             to
                                         </span>
-                                        <Input
-                                            type="number"
-                                            min="1"
-                                            placeholder="To"
-                                            value={stationTo}
-                                            onChange={(e) =>
-                                                setStationTo(e.target.value)
+                                        <StationNumberSelect
+                                            stations={stations}
+                                            siteId={
+                                                siteFilter === 'all'
+                                                    ? null
+                                                    : siteFilter
                                             }
+                                            value={stationTo}
+                                            onChange={setStationTo}
+                                            placeholder="To"
+                                            className="min-w-0 flex-1"
                                         />
                                     </div>
                                 </div>
@@ -392,7 +428,7 @@ export default function Create({ pcSpecs, sites }: CreateProps) {
                                                 />
                                             </TableHead>
                                             <TableHead>PC Number</TableHead>
-                                            <TableHead>Model</TableHead>
+                                            <TableHead>Manufacturer</TableHead>
                                             <TableHead>
                                                 Current Station
                                             </TableHead>
@@ -440,7 +476,7 @@ export default function Create({ pcSpecs, sites }: CreateProps) {
                                                         {pcSpec.pc_number}
                                                     </TableCell>
                                                     <TableCell>
-                                                        {pcSpec.model}
+                                                        {pcSpec.manufacturer}
                                                     </TableCell>
                                                     <TableCell className="text-muted-foreground">
                                                         {pcSpec.current_station
