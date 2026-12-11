@@ -26,7 +26,7 @@ class KnowledgeBaseTest extends TestCase
     protected function beforeRefreshingDatabase(): void
     {
         $this->assertTrue(app()->environment('testing'));
-        $this->assertSame('primehub_systems_testing', config('database.connections.'.config('database.default').'.database'),
+        $this->assertMatchesRegularExpression('/^primehub_systems_testing(_test_\d+)?$/', config('database.connections.'.config('database.default').'.database'),
             'Database-refresh tests require the dedicated testing database.');
     }
 
