@@ -27,6 +27,7 @@ import {
     ChevronRight,
     Columns,
     LayoutGrid,
+    UserX,
 } from 'lucide-react';
 import React, { useMemo, useState } from 'react';
 
@@ -43,6 +44,8 @@ interface Leave {
     reason: string;
     status: string;
     requested_at: string;
+    /** Whole-day absences within 30 days before the leave start date. */
+    recent_absence_dates?: string[];
 }
 
 interface Campaign {
@@ -136,6 +139,20 @@ export default function LeaveCalendar() {
                                 ? 'Approved'
                                 : 'Pending'}
                         </Badge>
+                        {!!leave.recent_absence_dates?.length && (
+                            <Badge
+                                variant="outline"
+                                className="shrink-0 gap-1 border-rose-300 bg-rose-100 text-xs text-rose-800"
+                                title={`Whole-day absence within 30 days before this leave: ${leave.recent_absence_dates
+                                    .map((date) =>
+                                        format(parseISO(date), 'MMM d, yyyy'),
+                                    )
+                                    .join(', ')}`}
+                            >
+                                <UserX className="h-3 w-3" />
+                                Absence
+                            </Badge>
+                        )}
                     </div>
                 </div>
                 <div className="text-xs text-muted-foreground">

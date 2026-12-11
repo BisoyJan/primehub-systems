@@ -19,6 +19,7 @@ use App\Models\LeaveRequestDocument;
 use App\Models\User;
 use App\Services\AttendancePoint\GbroCalculationService;
 use App\Services\LeaveCreditService;
+use App\Services\LeaveRequestListService;
 use App\Services\NotificationService;
 use App\Services\SplCreditService;
 use Carbon\Carbon;
@@ -41,11 +42,14 @@ class LeaveRequestController extends Controller
 
     protected $splCreditService;
 
-    public function __construct(LeaveCreditService $leaveCreditService, NotificationService $notificationService, SplCreditService $splCreditService)
+    protected $leaveRequestListService;
+
+    public function __construct(LeaveCreditService $leaveCreditService, NotificationService $notificationService, SplCreditService $splCreditService, LeaveRequestListService $leaveRequestListService)
     {
         $this->leaveCreditService = $leaveCreditService;
         $this->notificationService = $notificationService;
         $this->splCreditService = $splCreditService;
+        $this->leaveRequestListService = $leaveRequestListService;
     }
 
     /**
@@ -127,130 +131,30 @@ class LeaveRequestController extends Controller
         }
         $managedAgentIds = $isTeamLead ? $user->getManagedAgentIds($teamLeadCampaignIds) : [];
 
-        $query = LeaveRequest::with(['user', 'reviewer', 'adminApprover', 'hrApprover', 'tlApprover'])
+        $filters = $request->only(LeaveRequestListService::FILTER_KEYS);
+
+        $query = $this->leaveRequestListService->baseQuery($user, $filters, $managedAgentIds)
+            ->with(['user', 'reviewer', 'adminApprover', 'hrApprover', 'tlApprover'])
             ->withCount('documents');
-
-        // Admins see all requests
-        if ($isAdmin) {
-            // No filter - see all
-        } elseif ($isTeamLead && ! empty($managedAgentIds)) {
-            // Team Leads see own requests + managed agents' requests.
-            $query->where(function ($q) use ($user, $managedAgentIds) {
-                $q->where('user_id', $user->id) // Own requests
-                    ->orWhereIn('user_id', $managedAgentIds);
-            });
-        } elseif ($isTeamLead) {
-            // Team Lead with no campaigns assigned - only see own requests
-            $query->forUser($user->id);
-        } else {
-            // Regular employees see only their own
-            $query->forUser($user->id);
-        }
-
-        // Filter by leave type (single value or CSV/array → whereIn)
-        if ($request->filled('type')) {
-            $types = is_array($request->type)
-                ? $request->type
-                : array_filter(explode(',', (string) $request->type));
-            if (count($types) > 0) {
-                $query->whereIn('leave_type', $types);
-            }
-        }
-
-        // Filter by period (upcoming, past, this_month, this_week)
-        if ($request->filled('period')) {
-            $today = now()->toDateString();
-            match ($request->period) {
-                'upcoming' => $query->where('start_date', '>=', $today),
-                'past' => $query->where('end_date', '<', $today),
-                'this_month' => $query->where(function ($q) {
-                    $monthStart = now()->startOfMonth()->toDateString();
-                    $monthEnd = now()->endOfMonth()->toDateString();
-                    $q->whereBetween('start_date', [$monthStart, $monthEnd])
-                        ->orWhereBetween('end_date', [$monthStart, $monthEnd])
-                        ->orWhere(function ($q2) use ($monthStart, $monthEnd) {
-                            $q2->where('start_date', '<=', $monthStart)
-                                ->where('end_date', '>=', $monthEnd);
-                        });
-                }),
-                'this_week' => $query->where(function ($q) {
-                    $weekStart = now()->startOfWeek()->toDateString();
-                    $weekEnd = now()->endOfWeek()->toDateString();
-                    $q->whereBetween('start_date', [$weekStart, $weekEnd])
-                        ->orWhereBetween('end_date', [$weekStart, $weekEnd])
-                        ->orWhere(function ($q2) use ($weekStart, $weekEnd) {
-                            $q2->where('start_date', '<=', $weekStart)
-                                ->where('end_date', '>=', $weekEnd);
-                        });
-                }),
-                default => null,
-            };
-        }
-
-        // Filter by specific date: show requests whose period covers that date
-        if ($request->filled('date')) {
-            $date = $request->date;
-            $query->where('start_date', '<=', $date)
-                ->where('end_date', '>=', $date);
-        }
-
-        // Filter by user (admin or TL) — accepts single value or CSV/array
-        if (($isAdmin || $isTeamLead) && $request->filled('user_id')) {
-            $userIds = is_array($request->user_id)
-                ? $request->user_id
-                : array_filter(explode(',', (string) $request->user_id));
-            if (count($userIds) > 0) {
-                $query->whereIn('user_id', $userIds);
-            }
-        }
-
-        // Filter by employee name (admin/TL only)
-        if (($isAdmin || $isTeamLead) && $request->filled('employee_name')) {
-            $query->whereHas('user', fn ($q) => $q->searchName($request->employee_name));
-        }
-
-        // Filter by campaign/department - auto-filter for Team Leads
-        $campaignFilterValues = [];
-        if ($request->filled('campaign_department')) {
-            $campaignFilterValues = is_array($request->campaign_department)
-                ? $request->campaign_department
-                : array_filter(explode(',', (string) $request->campaign_department));
-        }
-        if (count($campaignFilterValues) > 0) {
-            $query->whereIn('campaign_department', $campaignFilterValues);
-        }
 
         // Count cross-year VL requests within the current visibility/filters (for the badge)
         $crossYearCount = $query->clone()->crossYear()->count();
 
-        // Filter to only cross-year VL requests (filed one year for the next)
-        if ($request->boolean('cross_year')) {
-            $query->crossYear();
-        }
+        $this->leaveRequestListService->applyCrossYear($query, $filters);
 
         // Compute status counts before applying the status filter
         $baseQuery = $query->clone();
-        $upcomingThreshold = now()->addDays(3)->toDateString();
-        $todayDate = now()->toDateString();
         $statusCounts = [
             'all' => $baseQuery->clone()->count(),
             'pending' => $baseQuery->clone()->where('status', 'pending')->count(),
-            'upcoming' => $baseQuery->clone()->where('status', 'pending')
-                ->whereBetween('start_date', [$todayDate, $upcomingThreshold])->count(),
+            'upcoming' => $this->leaveRequestListService->applyStatus($baseQuery->clone(), 'upcoming')->count(),
             'approved' => $baseQuery->clone()->where('status', 'approved')->count(),
             'denied' => $baseQuery->clone()->where('status', 'denied')->count(),
             'cancelled' => $baseQuery->clone()->where('status', 'cancelled')->count(),
+            'has_absence' => $this->leaveRequestListService->applyStatus($baseQuery->clone(), 'has_absence')->count(),
         ];
 
-        // Filter by status (applied after counts are computed)
-        if ($request->filled('status')) {
-            if ($request->status === 'upcoming') {
-                $query->where('status', 'pending')
-                    ->whereBetween('start_date', [$todayDate, $upcomingThreshold]);
-            } else {
-                $query->byStatus($request->status);
-            }
-        }
+        $this->leaveRequestListService->applyStatus($query, $filters['status'] ?? null);
 
         // Date filter view: group by campaign, first-come-first-serve within each group.
         if ($request->filled('date')) {
@@ -301,6 +205,14 @@ class LeaveRequestController extends Controller
         $leaveRequests = $query->paginate(25)
             ->withQueryString();
 
+        $absenceDates = $this->leaveCreditService->getAbsenceDatesBeforeLeave($leaveRequests->getCollection());
+        $leaveRequests->getCollection()->each(
+            fn (LeaveRequest $leaveRequest) => $leaveRequest->setAttribute(
+                'recent_absence_dates',
+                $absenceDates[$leaveRequest->id] ?? []
+            )
+        );
+
         // Get list of campaigns/departments for filters (unique names from campaigns table)
         $campaigns = ! empty($teamLeadCampaignNames)
             ? $teamLeadCampaignNames
@@ -338,7 +250,7 @@ class LeaveRequestController extends Controller
 
         return Inertia::render('FormRequest/Leave/Index', [
             'leaveRequests' => $leaveRequests,
-            'filters' => $request->only(['status', 'type', 'period', 'user_id', 'employee_name', 'campaign_department', 'cross_year', 'date']),
+            'filters' => $filters,
             'statusCounts' => $statusCounts,
             'campaigns' => $campaigns,
             'allEmployees' => $allEmployees,
@@ -438,7 +350,14 @@ class LeaveRequestController extends Controller
             $query->where('leave_type', $leaveType);
         }
 
-        $leaves = $query->orderBy('created_at')->get()->map(function ($leave) {
+        $leaveModels = $query->orderBy('created_at')->get();
+
+        // Agents and Utility staff see teammates' leaves here, so absence dates are limited to their own.
+        $absenceDates = $this->leaveCreditService->getAbsenceDatesBeforeLeave(
+            $isRestrictedRole ? $leaveModels->where('user_id', $user->id) : $leaveModels
+        );
+
+        $leaves = $leaveModels->map(function ($leave) use ($absenceDates) {
             $activeSchedule = $leave->user->employeeSchedules->first();
 
             return [
@@ -454,6 +373,7 @@ class LeaveRequestController extends Controller
                 'reason' => $leave->reason,
                 'status' => $leave->status,
                 'requested_at' => $leave->created_at->format('Y-m-d H:i'),
+                'recent_absence_dates' => $absenceDates[$leave->id] ?? [],
             ];
         });
 
@@ -539,14 +459,7 @@ class LeaveRequestController extends Controller
                 ];
             });
 
-        // Check if user has recent absence
-        $hasRecentAbsence = $leaveCreditService->hasRecentAbsence($targetUser);
-        $nextEligibleLeaveDate = $hasRecentAbsence
-            ? $leaveCreditService->getNextEligibleLeaveDate($targetUser)
-            : null;
-
-        // Get last absence date for 30-day window prompt
-        $lastAbsenceDate = $leaveCreditService->getLastAbsenceDate($targetUser);
+        $wholeDayAbsenceDates = $leaveCreditService->getWholeDayAbsenceDates($targetUser);
 
         // Campaign/Department options - fetch from database + add Management
         $campaignsFromDb = Campaign::orderBy('name')->get(['name', 'allows_weekend_leave'])
@@ -620,10 +533,8 @@ class LeaveRequestController extends Controller
             'creditsSummary' => $creditsSummary,
             'attendancePoints' => $attendancePoints,
             'attendanceViolations' => $attendanceViolations,
-            'hasRecentAbsence' => $hasRecentAbsence,
+            'wholeDayAbsenceDates' => $wholeDayAbsenceDates,
             'hasPendingRequests' => $hasPendingRequests,
-            'nextEligibleLeaveDate' => $nextEligibleLeaveDate,
-            'lastAbsenceDate' => $lastAbsenceDate?->format('Y-m-d'),
             'campaigns' => $campaigns,
             'selectedCampaign' => $selectedCampaign,
             'twoWeeksFromNow' => $twoWeeksFromNow,
@@ -950,9 +861,9 @@ class LeaveRequestController extends Controller
         // Get earlier conflicts for VL/UPTO (first-come-first-serve)
         $earlierConflicts = $this->getEarlierConflicts($leaveRequest);
 
-        // Check 30-day absence window for VL
+        // Check the absence window before the leave start date for VL and UPTO
         $absenceWindowInfo = null;
-        if ($leaveRequest->leave_type === 'VL') {
+        if (in_array($leaveRequest->leave_type, LeaveRequest::ABSENCE_FLAG_LEAVE_TYPES, true)) {
             $leaveCreditService = app(LeaveCreditService::class);
             $absenceWindowInfo = $leaveCreditService->checkAbsenceWindowForDate(
                 $leaveRequest->user,
@@ -1250,14 +1161,7 @@ class LeaveRequestController extends Controller
                 ];
             });
 
-        // Check if user has recent absence
-        $hasRecentAbsence = $leaveCreditService->hasRecentAbsence($targetUser);
-        $nextEligibleLeaveDate = $hasRecentAbsence
-            ? $leaveCreditService->getNextEligibleLeaveDate($targetUser)
-            : null;
-
-        // Get last absence date for 30-day window prompt
-        $lastAbsenceDate = $leaveCreditService->getLastAbsenceDate($targetUser);
+        $wholeDayAbsenceDates = $leaveCreditService->getWholeDayAbsenceDates($targetUser);
 
         // Campaign/Department options
         $campaignsFromDb = Campaign::orderBy('name')->get(['name', 'allows_weekend_leave'])
@@ -1326,9 +1230,7 @@ class LeaveRequestController extends Controller
             'creditsSummary' => $creditsSummary,
             'attendancePoints' => $attendancePoints,
             'attendanceViolations' => $attendanceViolations,
-            'hasRecentAbsence' => $hasRecentAbsence,
-            'nextEligibleLeaveDate' => $nextEligibleLeaveDate,
-            'lastAbsenceDate' => $lastAbsenceDate?->format('Y-m-d'),
+            'wholeDayAbsenceDates' => $wholeDayAbsenceDates,
             'campaigns' => $campaigns,
             'twoWeeksFromNow' => $twoWeeksFromNow,
             'isAdmin' => $isAdmin,
@@ -1433,6 +1335,11 @@ class LeaveRequestController extends Controller
             || ! $startDate->isSameDay($leaveRequest->start_date)
             || ! $endDate->isSameDay($leaveRequest->end_date);
         $approvalsReset = $periodChanged && ($leaveRequest->isHrApproved() || $leaveRequest->isAdminApproved());
+        // A Team Lead changing their managed agent's dates/type after approving must re-approve.
+        $tlApprovalReset = $periodChanged
+            && $user->role === 'Team Lead'
+            && $leaveRequest->user_id !== $user->id
+            && $leaveRequest->isTlApproved();
 
         DB::beginTransaction();
         try {
@@ -1462,6 +1369,14 @@ class LeaveRequestController extends Controller
                     'admin_approved_by' => null,
                     'admin_approved_at' => null,
                     'admin_review_notes' => null,
+                ];
+            }
+
+            if ($tlApprovalReset) {
+                $updateData += [
+                    'tl_approved_by' => null,
+                    'tl_approved_at' => null,
+                    'tl_review_notes' => null,
                 ];
             }
 
@@ -1497,7 +1412,9 @@ class LeaveRequestController extends Controller
             DB::commit();
 
             return redirect()->route('leave-requests.show', $leaveRequest)
-                ->with('success', 'Leave request updated successfully.'.($approvalsReset ? ' HR/Admin approval was reset because the dates or leave type changed.' : ''));
+                ->with('success', 'Leave request updated successfully.'
+                    .($approvalsReset ? ' HR/Admin approval was reset because the dates or leave type changed.' : '')
+                    .($tlApprovalReset ? ' Your Team Lead approval was reset; please re-approve the updated request.' : ''));
         } catch (\Exception $e) {
             DB::rollBack();
 

@@ -1,4 +1,4 @@
-import { format, parseISO } from 'date-fns';
+import { format, parseISO, subDays } from 'date-fns';
 
 // ─── Shared Interfaces ──────────────────────────────────────────────
 
@@ -74,6 +74,27 @@ export function getLeaveDateConflict(
     return requests.find(
         (leave) => start <= leave.end_date && end >= leave.start_date,
     )?.conflict_message;
+}
+
+/** Leave types flagged when a whole-day absence precedes the leave. */
+export const ABSENCE_FLAG_LEAVE_TYPES = ['VL', 'UPTO'];
+
+/** Days before the leave start date in which a whole-day absence flags the request. */
+export const ABSENCE_FLAG_WINDOW_DAYS = 30;
+
+/** Whole-day absence dates (yyyy-MM-dd) that fall inside the window before a leave start date. */
+export function getAbsencesBeforeLeave(
+    absenceDates: string[],
+    startDate: string,
+): string[] {
+    if (!startDate) return [];
+    const windowStart = format(
+        subDays(parseISO(startDate), ABSENCE_FLAG_WINDOW_DAYS),
+        'yyyy-MM-dd',
+    );
+    return absenceDates.filter(
+        (date) => date >= windowStart && date < startDate,
+    );
 }
 
 /** Check if a date string falls on a weekend (Saturday or Sunday) */

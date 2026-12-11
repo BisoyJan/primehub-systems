@@ -1022,31 +1022,114 @@ class LeaveCreditService
     }
 
     /**
-     * Check if given date falls within 30-day absence window.
-     * Returns info about the restriction if applicable.
+     * Check if a leave starting on the given date has a whole-day absence in the
+     * window before it. Absences on or after the start date are not considered.
      *
-     * @param  Carbon  $checkDate  The date to check
-     * @return array{within_window: bool, last_absence_date: string|null, window_end_date: string|null}
+     * @param  Carbon  $checkDate  The leave start date
+     * @return array{within_window: bool, last_absence_date: string|null, window_end_date: string|null, absence_dates: list<string>}
      */
     public function checkAbsenceWindowForDate(User $user, Carbon $checkDate): array
     {
-        $lastAbsenceDate = $this->getLastAbsenceDate($user);
+        $windowDays = LeaveRequest::ABSENCE_FLAG_WINDOW_DAYS;
 
-        if (! $lastAbsenceDate) {
+        $absenceDates = AttendancePoint::where('user_id', $user->id)
+            ->where('is_expired', false)
+            ->whereIn('point_type', self::ABSENCE_POINT_TYPES)
+            ->where('shift_date', '>=', $checkDate->copy()->subDays($windowDays)->toDateString())
+            ->where('shift_date', '<', $checkDate->toDateString())
+            ->orderBy('shift_date')
+            ->pluck('shift_date')
+            ->map(fn ($date) => Carbon::parse($date)->toDateString())
+            ->unique()
+            ->values()
+            ->all();
+
+        if (empty($absenceDates)) {
             return [
                 'within_window' => false,
                 'last_absence_date' => null,
                 'window_end_date' => null,
+                'absence_dates' => [],
             ];
         }
 
-        $windowEndDate = $lastAbsenceDate->copy()->addDays(30);
+        $lastAbsenceDate = Carbon::parse(end($absenceDates));
 
         return [
-            'within_window' => $checkDate->lte($windowEndDate),
-            'last_absence_date' => $lastAbsenceDate->format('Y-m-d'),
-            'window_end_date' => $windowEndDate->format('Y-m-d'),
+            'within_window' => true,
+            'last_absence_date' => $lastAbsenceDate->toDateString(),
+            'window_end_date' => $lastAbsenceDate->copy()->addDays($windowDays)->toDateString(),
+            'absence_dates' => $absenceDates,
         ];
+    }
+
+    /**
+     * Whole-day absence dates inside the window before each request's start date.
+     * Only requests eligible for the absence flag are returned, and only when flagged.
+     *
+     * @param  iterable<LeaveRequest>  $leaveRequests
+     * @return array<int, list<string>> Absence dates (Y-m-d) keyed by leave request id
+     */
+    public function getAbsenceDatesBeforeLeave(iterable $leaveRequests): array
+    {
+        $eligible = collect($leaveRequests)
+            ->filter(fn (LeaveRequest $leaveRequest) => $leaveRequest->isAbsenceFlagEligible());
+
+        if ($eligible->isEmpty()) {
+            return [];
+        }
+
+        $windowDays = LeaveRequest::ABSENCE_FLAG_WINDOW_DAYS;
+        $startDates = $eligible->map(fn (LeaveRequest $leaveRequest) => $leaveRequest->start_date->toDateString());
+
+        $absencesByUser = AttendancePoint::whereIn('user_id', $eligible->pluck('user_id')->unique()->values())
+            ->where('is_expired', false)
+            ->whereIn('point_type', self::ABSENCE_POINT_TYPES)
+            ->where('shift_date', '>=', Carbon::parse($startDates->min())->subDays($windowDays)->toDateString())
+            ->where('shift_date', '<', $startDates->max())
+            ->orderBy('shift_date')
+            ->get(['user_id', 'shift_date'])
+            ->groupBy('user_id')
+            ->map(fn ($points) => $points
+                ->map(fn (AttendancePoint $point) => $point->shift_date->toDateString())
+                ->unique()
+                ->values());
+
+        $absenceDates = [];
+
+        foreach ($eligible as $leaveRequest) {
+            $startDate = $leaveRequest->start_date->toDateString();
+            $windowStart = $leaveRequest->start_date->copy()->subDays($windowDays)->toDateString();
+
+            $dates = ($absencesByUser[$leaveRequest->user_id] ?? collect())
+                ->filter(fn (string $date) => $date >= $windowStart && $date < $startDate)
+                ->values()
+                ->all();
+
+            if (! empty($dates)) {
+                $absenceDates[$leaveRequest->id] = $dates;
+            }
+        }
+
+        return $absenceDates;
+    }
+
+    /**
+     * Get a user's non-expired whole-day absence dates, oldest first.
+     *
+     * @return list<string>
+     */
+    public function getWholeDayAbsenceDates(User $user): array
+    {
+        return AttendancePoint::where('user_id', $user->id)
+            ->where('is_expired', false)
+            ->whereIn('point_type', self::ABSENCE_POINT_TYPES)
+            ->orderBy('shift_date')
+            ->pluck('shift_date')
+            ->map(fn ($date) => Carbon::parse($date)->toDateString())
+            ->unique()
+            ->values()
+            ->all();
     }
 
     /**

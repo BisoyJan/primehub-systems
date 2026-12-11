@@ -143,7 +143,7 @@ The Leave Management System handles:
 - VL/BL with >6 attendance points → Auto-rejected
 - Insufficient leave credits → Validation error
 - Start date < 2 weeks from today (for VL/BL only) → Validation error
-- Absence in last 30 days (for VL/BL) → Validation error
+- Whole-day absence within 30 days before the leave start (for VL/UPTO) → Informational flag only (see "Has Absence Flag")
 - Not eligible (< 6 months employed) → Validation error
 
 **Real-Time Frontend Validation:**
@@ -197,6 +197,31 @@ The Leave Management System handles:
 - Cancel dialog (Employee)
 - Review history display
 - Credits deduction tracking
+
+### 6. Has Absence Flag (Attendance Points)
+
+A leave request is flagged when the employee has a whole-day absence shortly before the leave. The flag is informational only: nothing is blocked or auto-denied.
+
+**Rule (same everywhere):**
+- Request status is `pending` or `approved`
+- Leave type is `VL` or `UPTO`
+- The employee has a `whole_day_absence` attendance point that is not expired (excused points still count)
+- The absence `shift_date` is within the 30 days before the leave `start_date` (the start date itself is excluded)
+
+Example: an absence on December 6 flags a VL that starts December 15, regardless of when the request was filed.
+
+**Where it shows:**
+- **List:** "HAS ABSENCE" badge in the Status column, and a "Has Absence" quick-filter tab. The tab and its count only include flagged leaves that have not started yet; the badge also stays on leaves that already started.
+- **Show:** absence window alert listing the absence dates.
+- **Create/Edit:** warning based on the chosen start date.
+- **Calendar:** "Absence" pill on the leave item. Agents and Utility staff see it on their own leaves only.
+- **Export:** "Export Requests" on the list (requires `leave.view_all`) downloads the rows matching the current filters, with `Has Absence` (`Yes`, `No`, or `N/A` when the rule does not apply) and `Absence Date(s)` columns. Only the user who started an export can download it.
+
+**Code:**
+- `LeaveRequest::scopeWithAbsenceBeforeLeave()` and `LeaveRequest::isAbsenceFlagEligible()`
+- `LeaveCreditService::getAbsenceDatesBeforeLeave()`, `checkAbsenceWindowForDate()`, `getWholeDayAbsenceDates()`
+- `LeaveRequestListService` (shared list/export filters)
+- `GenerateLeaveRequestsExportExcel` job and `LeaveRequestExportController`
 
 ## Database Schema
 

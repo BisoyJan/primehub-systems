@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Services\LeaveCreditService;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -139,6 +140,21 @@ class LeaveRequest extends Model
      * Leave types that allow uploading supporting documents.
      */
     const DOCUMENT_UPLOAD_LEAVE_TYPES = ['VL', 'SL', 'BL', 'SPL', 'LOA', 'LDV', 'UPTO', 'ML', 'IW'];
+
+    /**
+     * Leave types flagged when a whole-day absence precedes the leave.
+     */
+    const ABSENCE_FLAG_LEAVE_TYPES = ['VL', 'UPTO'];
+
+    /**
+     * Request statuses that can carry the absence flag.
+     */
+    const ABSENCE_FLAG_STATUSES = ['pending', 'approved'];
+
+    /**
+     * Days before the leave start date in which a whole-day absence flags the request.
+     */
+    const ABSENCE_FLAG_WINDOW_DAYS = 30;
 
     /**
      * Get the user who submitted the leave request.
@@ -389,6 +405,37 @@ class LeaveRequest extends Model
     {
         return $query->where('leave_type', 'VL')
             ->whereRaw('YEAR(start_date) > COALESCE(credits_year, YEAR(created_at))');
+    }
+
+    /**
+     * Scope for pending/approved VL and UPTO requests whose employee has a
+     * non-expired whole-day absence in the window before the leave start date.
+     */
+    public function scopeWithAbsenceBeforeLeave($query)
+    {
+        return $query->whereIn('leave_requests.status', self::ABSENCE_FLAG_STATUSES)
+            ->whereIn('leave_requests.leave_type', self::ABSENCE_FLAG_LEAVE_TYPES)
+            ->whereExists(function ($absence) {
+                $absence->selectRaw('1')
+                    ->from('attendance_points')
+                    ->whereColumn('attendance_points.user_id', 'leave_requests.user_id')
+                    ->whereIn('attendance_points.point_type', LeaveCreditService::ABSENCE_POINT_TYPES)
+                    ->where('attendance_points.is_expired', false)
+                    ->whereColumn('attendance_points.shift_date', '<', 'leave_requests.start_date')
+                    ->whereRaw(
+                        'attendance_points.shift_date >= DATE_SUB(leave_requests.start_date, INTERVAL ? DAY)',
+                        [self::ABSENCE_FLAG_WINDOW_DAYS]
+                    );
+            });
+    }
+
+    /**
+     * Check if this request's status and leave type can carry the absence flag.
+     */
+    public function isAbsenceFlagEligible(): bool
+    {
+        return in_array($this->status, self::ABSENCE_FLAG_STATUSES, true)
+            && in_array($this->leave_type, self::ABSENCE_FLAG_LEAVE_TYPES, true);
     }
 
     /**

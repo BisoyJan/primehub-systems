@@ -117,6 +117,34 @@ class LeaveRequestPolicyTest extends TestCase
     }
 
     #[Test]
+    public function team_lead_can_update_managed_agents_pending_request_until_hr_or_admin_approves(): void
+    {
+        [$tl, $managedAgent] = $this->createTeamLeadWithManagedAgent();
+        $unmanagedAgent = User::factory()->create(['role' => 'Agent', 'is_approved' => true]);
+        $hr = User::factory()->create(['role' => 'HR']);
+
+        $managedPending = LeaveRequest::factory()->tlApproved()->create(['user_id' => $managedAgent->id]);
+        $managedHrApproved = LeaveRequest::factory()->hrApproved($hr)->create(['user_id' => $managedAgent->id]);
+        $managedApproved = LeaveRequest::factory()->create(['user_id' => $managedAgent->id, 'status' => 'approved']);
+        $unmanagedPending = LeaveRequest::factory()->create(['user_id' => $unmanagedAgent->id, 'status' => 'pending']);
+
+        $this->assertTrue($this->policy->update($tl, $managedPending));
+        $this->assertFalse($this->policy->update($tl, $managedHrApproved));
+        $this->assertFalse($this->policy->update($tl, $managedApproved));
+        $this->assertFalse($this->policy->update($tl, $unmanagedPending));
+
+        foreach (['VL', 'SL', 'BL', 'SPL', 'LOA', 'LDV', 'UPTO', 'ML', 'IW'] as $leaveType) {
+            $request = LeaveRequest::factory()->create([
+                'user_id' => $managedAgent->id,
+                'status' => 'pending',
+                'leave_type' => $leaveType,
+            ]);
+
+            $this->assertTrue($this->policy->update($tl, $request), "Team Lead should edit {$leaveType}");
+        }
+    }
+
+    #[Test]
     public function admin_can_approve_leave_requests(): void
     {
         $admin = User::factory()->create(['role' => 'Admin']);

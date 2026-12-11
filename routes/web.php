@@ -31,6 +31,7 @@ use App\Http\Controllers\KnowledgeBaseReviewController;
 use App\Http\Controllers\KnowledgeBaseTaxonomyController;
 use App\Http\Controllers\LeaveCreditController;
 use App\Http\Controllers\LeaveRequestController;
+use App\Http\Controllers\LeaveRequestExportController;
 use App\Http\Controllers\MedicationRequestController;
 use App\Http\Controllers\NotificationAnalyticsController;
 use App\Http\Controllers\NotificationController;
@@ -546,6 +547,15 @@ Route::middleware(['auth', 'verified', 'approved'])->group(function () {
             Route::get('/api/credits-balance', [LeaveRequestController::class, 'getCreditsBalance'])->name('api.credits-balance');
             Route::post('/api/calculate-days', [LeaveRequestController::class, 'calculateDays'])->name('api.calculate-days');
             Route::post('/api/check-campaign-conflicts', [LeaveRequestController::class, 'checkCampaignConflicts'])->name('api.check-campaign-conflicts');
+
+            // Leave requests export (must stay before the {leaveRequest} routes)
+            Route::prefix('export')->name('export.')
+                ->middleware('permission:leave.view_all')
+                ->group(function () {
+                    Route::post('/start', [LeaveRequestExportController::class, 'start'])->name('start');
+                    Route::get('/progress/{jobId}', [LeaveRequestExportController::class, 'progress'])->whereUuid('jobId')->name('progress');
+                    Route::get('/download/{jobId}', [LeaveRequestExportController::class, 'download'])->whereUuid('jobId')->name('download');
+                });
             Route::post('/', [LeaveRequestController::class, 'store'])->name('store');
             Route::get('/{leaveRequest}', [LeaveRequestController::class, 'show'])->name('show');
             Route::get('/{leaveRequest}/edit', [LeaveRequestController::class, 'edit'])->name('edit');

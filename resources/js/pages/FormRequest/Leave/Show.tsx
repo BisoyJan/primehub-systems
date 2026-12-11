@@ -217,6 +217,7 @@ interface AbsenceWindowInfo {
     within_window: boolean;
     last_absence_date: string | null;
     window_end_date: string | null;
+    absence_dates?: string[];
 }
 
 interface ActiveAttendancePoint {
@@ -2157,10 +2158,9 @@ export default function Show({
                                 </Alert>
                             )}
 
-                        {/* 30-Day Absence Window Warning for VL - Hidden for cancelled leaves */}
+                        {/* Absence window warning for VL and UPTO - Hidden for cancelled leaves */}
                         {Boolean(
                             absenceWindowInfo?.within_window &&
-                            leaveRequest.leave_type === 'VL' &&
                             leaveRequest.status !== 'cancelled',
                         ) && (
                             <Alert className="border-amber-300 bg-amber-50 dark:border-amber-800 dark:bg-amber-950">
@@ -2171,22 +2171,27 @@ export default function Show({
                                             ⚠️ 30-Day Absence Window Violation
                                         </p>
                                         <p className="text-sm">
-                                            This VL application falls within 30
-                                            days of the employee's last recorded
-                                            absence.
+                                            This {leaveRequest.leave_type}{' '}
+                                            application starts within 30 days
+                                            after a recorded whole-day absence.
                                         </p>
                                         <div className="mt-2 text-sm">
                                             <p>
                                                 <strong>
-                                                    Last Absence Date:
+                                                    Absence Date(s):
                                                 </strong>{' '}
-                                                {absenceWindowInfo?.last_absence_date
-                                                    ? format(
-                                                          parseISO(
-                                                              absenceWindowInfo.last_absence_date,
-                                                          ),
-                                                          'MMMM d, yyyy',
-                                                      )
+                                                {absenceWindowInfo
+                                                    ?.absence_dates?.length
+                                                    ? absenceWindowInfo.absence_dates
+                                                          .map((date) =>
+                                                              format(
+                                                                  parseISO(
+                                                                      date,
+                                                                  ),
+                                                                  'MMMM d, yyyy',
+                                                              ),
+                                                          )
+                                                          .join('; ')
                                                     : 'N/A'}
                                             </p>
                                             <p>
@@ -2202,8 +2207,9 @@ export default function Show({
                                             </p>
                                         </div>
                                         <p className="mt-1 text-xs italic opacity-80">
-                                            Note: VL applications within 30 days
-                                            of last absence may require
+                                            Note: {leaveRequest.leave_type}{' '}
+                                            applications within 30 days of a
+                                            whole-day absence may require
                                             additional review.
                                         </p>
                                     </div>

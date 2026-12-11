@@ -58,8 +58,14 @@ import {
 } from '@/components/ui/popover';
 import { Progress } from '@/components/ui/progress';
 import { Textarea } from '@/components/ui/textarea';
+import {
+    Tooltip,
+    TooltipContent,
+    TooltipTrigger,
+} from '@/components/ui/tooltip';
 import { useFlashMessage, usePageLoading, usePageMeta } from '@/hooks';
 import { usePermission } from '@/hooks/use-permission';
+import { csrfHeaders } from '@/lib/csrf';
 import { formatLeaveDays } from '@/lib/leave-utils';
 import {
     cancel as leaveCancelRoute,
@@ -70,6 +76,10 @@ import {
     revertDenial as leaveRevertDenialRoute,
     show as leaveShowRoute,
 } from '@/routes/leave-requests';
+import {
+    progress as leaveExportProgressRoute,
+    start as leaveExportStartRoute,
+} from '@/routes/leave-requests/export';
 import {
     AlertTriangle,
     Ban,
@@ -88,6 +98,7 @@ import {
     RefreshCw,
     RotateCcw,
     Trash2,
+    UserX,
     XCircle,
 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -118,6 +129,8 @@ interface LeaveRequest {
     medical_cert_path: string | null;
     medical_cert_submitted: boolean;
     documents_count?: number;
+    /** Whole-day absences within 30 days before the leave start date. */
+    recent_absence_dates?: string[];
 }
 
 interface PaginationLink {
@@ -139,7 +152,13 @@ interface Employee {
 }
 
 type StatusTab =
-    'all' | 'pending' | 'upcoming' | 'approved' | 'denied' | 'cancelled';
+    | 'all'
+    | 'pending'
+    | 'upcoming'
+    | 'approved'
+    | 'denied'
+    | 'cancelled'
+    | 'has_absence';
 
 interface StatusCounts {
     all: number;
@@ -148,6 +167,7 @@ interface StatusCounts {
     approved: number;
     denied: number;
     cancelled: number;
+    has_absence: number;
 }
 
 interface Props {
@@ -187,13 +207,63 @@ const statusTabs: {
     label: string;
     icon: React.ComponentType<{ className?: string }>;
 }[] = [
-    { key: 'all', label: 'All', icon: List },
-    { key: 'upcoming', label: 'Upcoming', icon: Calendar },
-    { key: 'pending', label: 'Pending', icon: Clock },
-    { key: 'approved', label: 'Approved', icon: CheckCircle },
-    { key: 'denied', label: 'Denied', icon: XCircle },
-    { key: 'cancelled', label: 'Cancelled', icon: Ban },
-];
+        { key: 'all', label: 'All', icon: List },
+        { key: 'has_absence', label: 'Has Absence', icon: UserX },
+        { key: 'upcoming', label: 'Upcoming', icon: Calendar },
+        { key: 'pending', label: 'Pending', icon: Clock },
+        { key: 'approved', label: 'Approved', icon: CheckCircle },
+        { key: 'denied', label: 'Denied', icon: XCircle },
+        { key: 'cancelled', label: 'Cancelled', icon: Ban },
+    ];
+
+const formatAbsenceDates = (dates: string[]): string =>
+    dates.map((date) => format(parseISO(date), 'MMM d, yyyy')).join(', ');
+
+/** Flags a leave whose employee had a whole-day absence within 30 days before it starts. */
+function AbsenceBadge({
+    dates,
+    showDates = false,
+}: {
+    dates?: string[];
+    showDates?: boolean;
+}) {
+    if (!dates || dates.length === 0) return null;
+
+    const badge = (
+        <Badge
+            variant="outline"
+            className="gap-1 border-rose-300 bg-rose-100 text-rose-800"
+        >
+            HAS ABSENCE
+            {dates.length > 1 && ` ×${dates.length}`}
+        </Badge>
+    );
+
+    if (showDates) {
+        return (
+            <div className="flex flex-col items-end gap-0.5">
+                {badge}
+                <span className="text-right text-xs text-muted-foreground">
+                    {formatAbsenceDates(dates)}
+                </span>
+            </div>
+        );
+    }
+
+    return (
+        <Tooltip>
+            <TooltipTrigger asChild>
+                <span tabIndex={0} className="w-fit">
+                    {badge}
+                </span>
+            </TooltipTrigger>
+            <TooltipContent>
+                Whole-day absence within 30 days before this leave:{' '}
+                {formatAbsenceDates(dates)}
+            </TooltipContent>
+        </Tooltip>
+    );
+}
 
 /** Cross-year VL: filed in one year for leave starting in a later calendar year. */
 const isCrossYearRequest = (r: LeaveRequest): boolean => {
@@ -244,8 +314,8 @@ export default function Index({
     );
     const [crossYearOnly, setCrossYearOnly] = useState<boolean>(
         filters.cross_year === true ||
-            filters.cross_year === '1' ||
-            filters.cross_year === 'true',
+        filters.cross_year === '1' ||
+        filters.cross_year === 'true',
     );
     const [filterDate, setFilterDate] = useState<Date | undefined>(
         filters.date ? parseISO(filters.date) : undefined,
@@ -267,6 +337,9 @@ export default function Index({
         percent: 0,
         status: '',
     });
+    const [requestsExportPercent, setRequestsExportPercent] = useState<
+        number | null
+    >(null);
 
     const paginationMeta: PaginationMeta = leaveRequests.meta || {
         current_page: 1,
@@ -745,6 +818,66 @@ export default function Index({
         }
     };
 
+    /** Exports the rows matching the filters currently applied to the list. */
+    const handleExportRequests = async () => {
+        setRequestsExportPercent(0);
+
+        try {
+            const startResponse = await fetch(leaveExportStartRoute().url, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    Accept: 'application/json',
+                    'X-Requested-With': 'XMLHttpRequest',
+                    ...csrfHeaders(),
+                },
+                body: JSON.stringify(filters),
+            });
+            if (!startResponse.ok) {
+                throw new Error('An error occurred while starting the export.');
+            }
+
+            const { jobId } = await startResponse.json();
+            const deadline = Date.now() + 300000;
+
+            while (Date.now() < deadline) {
+                const progressResponse = await fetch(
+                    leaveExportProgressRoute(jobId).url,
+                    { headers: { Accept: 'application/json' } },
+                );
+                if (!progressResponse.ok) {
+                    throw new Error('Error checking export progress.');
+                }
+
+                const progress = await progressResponse.json();
+                if (progress.error) {
+                    throw new Error(progress.status);
+                }
+                if (progress.finished && progress.downloadUrl) {
+                    toast.success('Export completed!', {
+                        description:
+                            'Your file is ready. Download will start automatically.',
+                    });
+                    window.location.href = progress.downloadUrl;
+                    return;
+                }
+
+                setRequestsExportPercent(progress.percent);
+                await new Promise((resolve) => setTimeout(resolve, 1500));
+            }
+
+            throw new Error(
+                'The export is taking longer than expected. Please try again.',
+            );
+        } catch (error) {
+            toast.error('Failed to export leave requests', {
+                description: error instanceof Error ? error.message : undefined,
+            });
+        } finally {
+            setRequestsExportPercent(null);
+        }
+    };
+
     return (
         <AppLayout breadcrumbs={breadcrumbs}>
             <Head title={title} />
@@ -813,8 +946,8 @@ export default function Index({
                             <MultiSelectFilter
                                 options={(teamLeadCampaignNames?.length
                                     ? campaigns.filter((c) =>
-                                          teamLeadCampaignNames.includes(c),
-                                      )
+                                        teamLeadCampaignNames.includes(c),
+                                    )
                                     : campaigns
                                 ).map((c) => ({ label: c, value: c }))}
                                 value={selectedCampaigns}
@@ -947,6 +1080,31 @@ export default function Index({
                                     </Button>
                                 )}
 
+                                {can('leave.view_all') && (
+                                    <Button
+                                        variant="outline"
+                                        onClick={handleExportRequests}
+                                        disabled={
+                                            requestsExportPercent !== null
+                                        }
+                                        className="flex-1 sm:flex-none"
+                                        title="Export the leave requests matching the current filters"
+                                    >
+                                        {requestsExportPercent !== null ? (
+                                            <>
+                                                <RefreshCw className="mr-2 h-4 w-4 animate-spin" />
+                                                Exporting{' '}
+                                                {requestsExportPercent}%
+                                            </>
+                                        ) : (
+                                            <>
+                                                <Download className="mr-2 h-4 w-4" />
+                                                Export Requests
+                                            </>
+                                        )}
+                                    </Button>
+                                )}
+
                                 <Link href="/form-requests/leave-requests/calendar">
                                     <Button
                                         variant="outline"
@@ -1010,24 +1168,25 @@ export default function Index({
                             <button
                                 key={key}
                                 onClick={() => handleTabChange(key)}
-                                className={`flex shrink-0 items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-colors ${
-                                    activeTab === key
-                                        ? 'bg-background text-foreground shadow-sm'
-                                        : 'text-muted-foreground hover:text-foreground'
-                                }`}
+                                className={`flex shrink-0 items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-colors ${activeTab === key
+                                    ? 'bg-background text-foreground shadow-sm'
+                                    : 'text-muted-foreground hover:text-foreground'
+                                    }`}
                             >
                                 <Icon className="h-3.5 w-3.5" />
                                 <span className="hidden sm:inline">
                                     {label}
                                 </span>
                                 <span
-                                    className={`ml-0.5 rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
-                                        key === 'upcoming'
-                                            ? 'bg-red-500 text-white'
+                                    className={`ml-0.5 rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${key === 'upcoming'
+                                        ? 'bg-red-500 text-white'
+                                        : key === 'has_absence' &&
+                                            statusCounts.has_absence > 0
+                                            ? 'bg-amber-500 text-white'
                                             : activeTab === key
-                                              ? 'bg-primary/10 text-primary'
-                                              : 'bg-muted text-muted-foreground'
-                                    }`}
+                                                ? 'bg-primary/10 text-primary'
+                                                : 'bg-muted text-muted-foreground'
+                                        }`}
                                 >
                                     {statusCounts[key]}
                                 </span>
@@ -1147,20 +1306,20 @@ export default function Index({
                                                                         {isCrossYearRequest(
                                                                             request,
                                                                         ) && (
-                                                                            <Badge
-                                                                                variant="outline"
-                                                                                className="border-amber-500 text-amber-600 dark:text-amber-400"
-                                                                                title={`Filed ${request.credits_year ?? getYear(parseISO(request.created_at))} for ${getYear(parseISO(request.start_date))} (uses ${request.credits_year ?? getYear(parseISO(request.created_at))} credits)`}
-                                                                            >
-                                                                                {request.credits_year ??
-                                                                                    getYear(
-                                                                                        parseISO(
-                                                                                            request.created_at,
-                                                                                        ),
-                                                                                    )}{' '}
-                                                                                credits
-                                                                            </Badge>
-                                                                        )}
+                                                                                <Badge
+                                                                                    variant="outline"
+                                                                                    className="border-amber-500 text-amber-600 dark:text-amber-400"
+                                                                                    title={`Filed ${request.credits_year ?? getYear(parseISO(request.created_at))} for ${getYear(parseISO(request.start_date))} (uses ${request.credits_year ?? getYear(parseISO(request.created_at))} credits)`}
+                                                                                >
+                                                                                    {request.credits_year ??
+                                                                                        getYear(
+                                                                                            parseISO(
+                                                                                                request.created_at,
+                                                                                            ),
+                                                                                        )}{' '}
+                                                                                    credits
+                                                                                </Badge>
+                                                                            )}
                                                                     </div>
                                                                 </TableCell>
                                                                 <TableCell className="whitespace-nowrap">
@@ -1185,7 +1344,7 @@ export default function Index({
                                                                 </TableCell>
                                                                 <TableCell>
                                                                     {request.has_partial_denial &&
-                                                                    request.approved_days !==
+                                                                        request.approved_days !==
                                                                         null ? (
                                                                         <span
                                                                             className="text-orange-600"
@@ -1205,14 +1364,21 @@ export default function Index({
                                                                     )}
                                                                 </TableCell>
                                                                 <TableCell>
-                                                                    {getStatusBadge(
-                                                                        request.status,
-                                                                        request.admin_approved_at,
-                                                                        request.hr_approved_at,
-                                                                        request.requires_tl_approval,
-                                                                        request.tl_approved_at,
-                                                                        request.tl_rejected,
-                                                                    )}
+                                                                    <div className="flex flex-col items-start gap-1">
+                                                                        {getStatusBadge(
+                                                                            request.status,
+                                                                            request.admin_approved_at,
+                                                                            request.hr_approved_at,
+                                                                            request.requires_tl_approval,
+                                                                            request.tl_approved_at,
+                                                                            request.tl_rejected,
+                                                                        )}
+                                                                        <AbsenceBadge
+                                                                            dates={
+                                                                                request.recent_absence_dates
+                                                                            }
+                                                                        />
+                                                                    </div>
                                                                 </TableCell>
                                                                 <TableCell className="text-sm text-muted-foreground">
                                                                     {format(
@@ -1273,12 +1439,13 @@ export default function Index({
                                                                             )}
                                                                         {request.status ===
                                                                             'pending' &&
-                                                                            ((auth
+                                                                            (((auth
                                                                                 .user
                                                                                 .id ===
                                                                                 request
                                                                                     .user
-                                                                                    .id &&
+                                                                                    .id ||
+                                                                                isTeamLead) &&
                                                                                 !request.hr_approved_at &&
                                                                                 !request.admin_approved_at) ||
                                                                                 can(
@@ -1311,15 +1478,15 @@ export default function Index({
                                                                                 (request.has_partial_denial ||
                                                                                     new Date(
                                                                                         request.start_date +
-                                                                                            'T00:00:00',
+                                                                                        'T00:00:00',
                                                                                     ) >
-                                                                                        new Date()))) &&
+                                                                                    new Date()))) &&
                                                                             auth
                                                                                 .user
                                                                                 .id ===
-                                                                                request
-                                                                                    .user
-                                                                                    .id && (
+                                                                            request
+                                                                                .user
+                                                                                .id && (
                                                                                 <Button
                                                                                     size="icon"
                                                                                     variant="outline"
@@ -1340,18 +1507,18 @@ export default function Index({
                                                                             auth
                                                                                 .user
                                                                                 .id !==
-                                                                                request
-                                                                                    .user
-                                                                                    .id &&
+                                                                            request
+                                                                                .user
+                                                                                .id &&
                                                                             (request.status ===
                                                                                 'pending' ||
                                                                                 (request.status ===
                                                                                     'approved' &&
                                                                                     new Date(
                                                                                         request.end_date +
-                                                                                            'T23:59:59',
+                                                                                        'T23:59:59',
                                                                                     ) >=
-                                                                                        new Date())) && (
+                                                                                    new Date())) && (
                                                                                 <Button
                                                                                     size="icon"
                                                                                     variant="outline"
@@ -1369,20 +1536,20 @@ export default function Index({
                                                                         {canRevertRequest(
                                                                             request,
                                                                         ) && (
-                                                                            <Button
-                                                                                size="icon"
-                                                                                variant="outline"
-                                                                                onClick={() =>
-                                                                                    handleRevertRequest(
-                                                                                        request.id,
-                                                                                    )
-                                                                                }
-                                                                                title="Revert Denial"
-                                                                                className="border-amber-300 text-amber-600 hover:text-amber-700"
-                                                                            >
-                                                                                <RotateCcw className="h-4 w-4" />
-                                                                            </Button>
-                                                                        )}
+                                                                                <Button
+                                                                                    size="icon"
+                                                                                    variant="outline"
+                                                                                    onClick={() =>
+                                                                                        handleRevertRequest(
+                                                                                            request.id,
+                                                                                        )
+                                                                                    }
+                                                                                    title="Revert Denial"
+                                                                                    className="border-amber-300 text-amber-600 hover:text-amber-700"
+                                                                                >
+                                                                                    <RotateCcw className="h-4 w-4" />
+                                                                                </Button>
+                                                                            )}
                                                                         {(can(
                                                                             'leave.delete',
                                                                         ) ||
@@ -1395,21 +1562,21 @@ export default function Index({
                                                                                 (request.status ===
                                                                                     'cancelled' ||
                                                                                     request.status ===
-                                                                                        'denied'))) && (
-                                                                            <Button
-                                                                                size="icon"
-                                                                                variant="outline"
-                                                                                onClick={() =>
-                                                                                    handleDeleteRequest(
-                                                                                        request.id,
-                                                                                    )
-                                                                                }
-                                                                                title="Delete Request"
-                                                                                className="border-red-300 text-red-600 hover:text-red-700"
-                                                                            >
-                                                                                <Trash2 className="h-4 w-4" />
-                                                                            </Button>
-                                                                        )}
+                                                                                    'denied'))) && (
+                                                                                <Button
+                                                                                    size="icon"
+                                                                                    variant="outline"
+                                                                                    onClick={() =>
+                                                                                        handleDeleteRequest(
+                                                                                            request.id,
+                                                                                        )
+                                                                                    }
+                                                                                    title="Delete Request"
+                                                                                    className="border-red-300 text-red-600 hover:text-red-700"
+                                                                                >
+                                                                                    <Trash2 className="h-4 w-4" />
+                                                                                </Button>
+                                                                            )}
                                                                     </div>
                                                                 </TableCell>
                                                             </TableRow>
@@ -1467,30 +1634,38 @@ export default function Index({
                                                     {isCrossYearRequest(
                                                         request,
                                                     ) && (
-                                                        <Badge
-                                                            variant="outline"
-                                                            className="border-amber-500 text-amber-600 dark:text-amber-400"
-                                                            title={`Filed ${request.credits_year ?? getYear(parseISO(request.created_at))} for ${getYear(parseISO(request.start_date))} (uses ${request.credits_year ?? getYear(parseISO(request.created_at))} credits)`}
-                                                        >
-                                                            {request.credits_year ??
-                                                                getYear(
-                                                                    parseISO(
-                                                                        request.created_at,
-                                                                    ),
-                                                                )}{' '}
-                                                            credits
-                                                        </Badge>
-                                                    )}
+                                                            <Badge
+                                                                variant="outline"
+                                                                className="border-amber-500 text-amber-600 dark:text-amber-400"
+                                                                title={`Filed ${request.credits_year ?? getYear(parseISO(request.created_at))} for ${getYear(parseISO(request.start_date))} (uses ${request.credits_year ?? getYear(parseISO(request.created_at))} credits)`}
+                                                            >
+                                                                {request.credits_year ??
+                                                                    getYear(
+                                                                        parseISO(
+                                                                            request.created_at,
+                                                                        ),
+                                                                    )}{' '}
+                                                                credits
+                                                            </Badge>
+                                                        )}
                                                 </div>
                                             </div>
-                                            {getStatusBadge(
-                                                request.status,
-                                                request.admin_approved_at,
-                                                request.hr_approved_at,
-                                                request.requires_tl_approval,
-                                                request.tl_approved_at,
-                                                request.tl_rejected,
-                                            )}
+                                            <div className="flex flex-col items-end gap-1">
+                                                {getStatusBadge(
+                                                    request.status,
+                                                    request.admin_approved_at,
+                                                    request.hr_approved_at,
+                                                    request.requires_tl_approval,
+                                                    request.tl_approved_at,
+                                                    request.tl_rejected,
+                                                )}
+                                                <AbsenceBadge
+                                                    dates={
+                                                        request.recent_absence_dates
+                                                    }
+                                                    showDates
+                                                />
+                                            </div>
                                         </div>
 
                                         <div className="space-y-2 text-sm">
@@ -1533,7 +1708,7 @@ export default function Index({
                                                         : 'Days Requested:'}
                                                 </span>
                                                 {request.has_partial_denial &&
-                                                request.approved_days !==
+                                                    request.approved_days !==
                                                     null ? (
                                                     <span className="font-medium text-orange-600">
                                                         {formatLeaveDays(
@@ -1603,18 +1778,19 @@ export default function Index({
                                                         >
                                                             <FileImage className="mr-2 h-4 w-4 text-green-600" />
                                                             {request.leave_type ===
-                                                            'SL'
+                                                                'SL'
                                                                 ? 'Med Cert'
                                                                 : request.leave_type ===
                                                                     'BL'
-                                                                  ? 'Death Cert'
-                                                                  : 'Document'}
+                                                                    ? 'Death Cert'
+                                                                    : 'Document'}
                                                         </Button>
                                                     </Link>
                                                 )}
                                             {request.status === 'pending' &&
-                                                ((auth.user.id ===
-                                                    request.user.id &&
+                                                (((auth.user.id ===
+                                                    request.user.id ||
+                                                    isTeamLead) &&
                                                     !request.hr_approved_at &&
                                                     !request.admin_approved_at) ||
                                                     can('leave.edit')) && (
@@ -1643,10 +1819,10 @@ export default function Index({
                                                     (request.has_partial_denial ||
                                                         new Date(
                                                             request.start_date +
-                                                                'T00:00:00',
+                                                            'T00:00:00',
                                                         ) > new Date()))) &&
                                                 auth.user.id ===
-                                                    request.user.id && (
+                                                request.user.id && (
                                                     <Button
                                                         size="sm"
                                                         variant="outline"
@@ -1663,13 +1839,13 @@ export default function Index({
                                                 )}
                                             {can('leave.cancel') &&
                                                 auth.user.id !==
-                                                    request.user.id &&
+                                                request.user.id &&
                                                 (request.status === 'pending' ||
                                                     (request.status ===
                                                         'approved' &&
                                                         new Date(
                                                             request.end_date +
-                                                                'T23:59:59',
+                                                            'T23:59:59',
                                                         ) >= new Date())) && (
                                                     <Button
                                                         size="sm"
@@ -1706,21 +1882,21 @@ export default function Index({
                                                     (request.status ===
                                                         'cancelled' ||
                                                         request.status ===
-                                                            'denied'))) && (
-                                                <Button
-                                                    size="sm"
-                                                    variant="outline"
-                                                    onClick={() =>
-                                                        handleDeleteRequest(
-                                                            request.id,
-                                                        )
-                                                    }
-                                                    className="flex-1 border-red-300 text-red-600 hover:text-red-700"
-                                                >
-                                                    <Trash2 className="mr-2 h-4 w-4" />
-                                                    Delete
-                                                </Button>
-                                            )}
+                                                        'denied'))) && (
+                                                    <Button
+                                                        size="sm"
+                                                        variant="outline"
+                                                        onClick={() =>
+                                                            handleDeleteRequest(
+                                                                request.id,
+                                                            )
+                                                        }
+                                                        className="flex-1 border-red-300 text-red-600 hover:text-red-700"
+                                                    >
+                                                        <Trash2 className="mr-2 h-4 w-4" />
+                                                        Delete
+                                                    </Button>
+                                                )}
                                         </div>
                                     </div>
                                 ))}
@@ -1897,8 +2073,8 @@ export default function Index({
                     {(() => {
                         const selectedRequest = selectedLeaveId
                             ? leaveRequests.data.find(
-                                  (r) => r.id === selectedLeaveId,
-                              )
+                                (r) => r.id === selectedLeaveId,
+                            )
                             : null;
                         if (
                             selectedRequest &&

@@ -4,6 +4,8 @@ namespace Tests\Feature\Controllers\FormRequests;
 
 use App\Http\Middleware\EnsureUserHasSchedule;
 use App\Models\AttendancePoint;
+use App\Models\Campaign;
+use App\Models\EmployeeSchedule;
 use App\Models\LeaveCredit;
 use App\Models\LeaveRequest;
 use App\Models\LeaveRequestDay;
@@ -1481,6 +1483,57 @@ class LeaveRequestDayStatusTest extends TestCase
         $this->assertSame(2, $leaveRequest->days()->count());
         $this->assertSame($this->hr->id, $leaveRequest->hr_approved_by);
         $this->assertDatabaseMissing('notifications', ['title' => 'Leave Request Changed - Re-approval Needed']);
+    }
+
+    #[Test]
+    public function it_resets_tl_approval_when_the_managing_team_lead_changes_the_dates(): void
+    {
+        $this->giveVlCredits(3);
+        $campaign = Campaign::factory()->create();
+        $teamLead = User::factory()->create(['role' => 'Team Lead', 'is_approved' => true]);
+        $teamLead->campaigns()->sync([$campaign->id]);
+        EmployeeSchedule::factory()->create([
+            'user_id' => $this->agent->id,
+            'campaign_id' => $campaign->id,
+            'is_active' => true,
+        ]);
+
+        $monday = now()->addWeeks(4)->startOfWeek();
+        $wednesday = $monday->copy()->addDays(2);
+        $leaveRequest = LeaveRequest::factory()->tlApproved($teamLead)->create([
+            'user_id' => $this->agent->id,
+            'leave_type' => 'VL',
+            'start_date' => $wednesday->format('Y-m-d'),
+            'end_date' => $wednesday->copy()->addDay()->format('Y-m-d'),
+            'days_requested' => 2,
+            'reason' => 'Family reunion out of town.',
+            'campaign_department' => 'Sales',
+        ]);
+
+        $this->actingAs($teamLead)->get(route('leave-requests.edit', $leaveRequest))->assertOk();
+
+        $payload = [
+            'leave_type' => 'VL',
+            'start_date' => $wednesday->format('Y-m-d'),
+            'end_date' => $wednesday->copy()->addDay()->format('Y-m-d'),
+            'reason' => 'Family reunion out of town, updated by TL.',
+            'campaign_department' => 'Sales',
+        ];
+
+        $this->actingAs($teamLead)->put(route('leave-requests.update', $leaveRequest), $payload)
+            ->assertSessionDoesntHaveErrors();
+        $this->assertSame($teamLead->id, $leaveRequest->fresh()->tl_approved_by);
+
+        $this->actingAs($teamLead)->put(route('leave-requests.update', $leaveRequest), [
+            ...$payload,
+            'start_date' => $monday->format('Y-m-d'),
+        ])->assertSessionDoesntHaveErrors();
+
+        $leaveRequest->refresh();
+        $this->assertSame($monday->format('Y-m-d'), $leaveRequest->start_date->format('Y-m-d'));
+        $this->assertNull($leaveRequest->tl_approved_by);
+        $this->assertNull($leaveRequest->tl_approved_at);
+        $this->assertTrue($teamLead->can('tlApprove', $leaveRequest));
     }
 
     #[Test]

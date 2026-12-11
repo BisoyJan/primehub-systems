@@ -86,11 +86,24 @@ class LeaveRequestPolicy
             return true;
         }
 
-        // Users can update their own pending requests until HR or Admin has approved;
-        // after that only HR/Admin can change it, so the approval is not bypassed.
+        // Owners and Team Leads (for agents they manage) can update pending requests
+        // until HR or Admin has approved; after that only HR/Admin can change it,
+        // so the approval is not bypassed.
+        if ($leaveRequest->isHrApproved() || $leaveRequest->isAdminApproved()) {
+            return false;
+        }
+
         return $leaveRequest->user_id === $user->id
-            && ! $leaveRequest->isHrApproved()
-            && ! $leaveRequest->isAdminApproved();
+            || $this->isManagingTeamLead($user, $leaveRequest);
+    }
+
+    /**
+     * Determine whether the user is a Team Lead managing the leave request's owner.
+     */
+    protected function isManagingTeamLead(User $user, LeaveRequest $leaveRequest): bool
+    {
+        return $user->role === 'Team Lead'
+            && in_array((int) $leaveRequest->user_id, $user->getManagedAgentIds(), true);
     }
 
     /**

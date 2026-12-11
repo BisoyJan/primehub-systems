@@ -36,6 +36,8 @@ import { Textarea } from '@/components/ui/textarea';
 import { useInitials } from '@/hooks/use-initials';
 import AppLayout from '@/layouts/app-layout';
 import {
+    ABSENCE_FLAG_LEAVE_TYPES,
+    ABSENCE_FLAG_WINDOW_DAYS,
     type AttendanceViolation,
     calculateFutureCredits as calcFutureCredits,
     getProjectedBalance as calcProjectedBalance,
@@ -45,6 +47,7 @@ import {
     countWorkingDays,
     type CreditsSummary,
     type ExistingLeaveRequest,
+    getAbsencesBeforeLeave,
     getDayName,
     getLeaveDateConflict,
     getMlMaxEndDate,
@@ -61,6 +64,7 @@ import {
 import type { LeaveRequestDocument } from '@/types';
 import { Head, router, useForm } from '@inertiajs/react';
 import {
+    addDays,
     eachDayOfInterval,
     format,
     isBefore,
@@ -121,9 +125,8 @@ interface Props {
     creditsSummary: CreditsSummary;
     attendancePoints: number;
     attendanceViolations: AttendanceViolation[];
-    hasRecentAbsence: boolean;
-    nextEligibleLeaveDate: string | null;
-    lastAbsenceDate: string | null;
+    /** The employee's non-expired whole-day absence dates (yyyy-MM-dd). */
+    wholeDayAbsenceDates: string[];
     campaigns: CampaignOption[];
     twoWeeksFromNow: string;
     isAdmin: boolean;
@@ -144,8 +147,7 @@ export default function Edit({
     creditsSummary,
     attendancePoints,
     attendanceViolations,
-    hasRecentAbsence,
-    nextEligibleLeaveDate,
+    wholeDayAbsenceDates,
     campaigns,
     twoWeeksFromNow,
     isAdmin = false,
@@ -517,21 +519,25 @@ export default function Edit({
             );
         }
 
-        // Check recent absence for VL only (BL/SL/ML are exempt)
-        // Only warn when the requested start date is still within the 30-day window.
+        // Warn when a whole-day absence falls within 30 days before the requested start date (VL and UPTO).
         if (
-            data.leave_type === 'VL' &&
-            hasRecentAbsence &&
-            nextEligibleLeaveDate &&
+            ABSENCE_FLAG_LEAVE_TYPES.includes(data.leave_type) &&
             data.start_date
         ) {
-            const start = parseISO(data.start_date);
-            const eligible = parseISO(nextEligibleLeaveDate);
-            start.setHours(0, 0, 0, 0);
-            eligible.setHours(0, 0, 0, 0);
-            if (start.getTime() < eligible.getTime()) {
+            const absences = getAbsencesBeforeLeave(
+                wholeDayAbsenceDates,
+                data.start_date,
+            );
+            if (absences.length > 0) {
+                const absenceList = absences
+                    .map((date) => format(parseISO(date), 'MMMM d, yyyy'))
+                    .join(', ');
+                const clearDate = addDays(
+                    parseISO(absences[absences.length - 1]),
+                    ABSENCE_FLAG_WINDOW_DAYS + 1,
+                );
                 warnings.push(
-                    `You had an absence in the last 30 days. Next eligible date: ${format(eligible, 'MMMM d, yyyy')}`,
+                    `Whole-day absence on ${absenceList} is within 30 days before this leave, so the request will be flagged for reviewers. Earliest start date outside the window: ${format(clearDate, 'MMMM d, yyyy')}`,
                 );
             }
         }
@@ -565,8 +571,7 @@ export default function Edit({
         data.end_date,
         creditsSummary,
         attendancePoints,
-        hasRecentAbsence,
-        nextEligibleLeaveDate,
+        wholeDayAbsenceDates,
         calculatedDays,
         twoWeeksFromNow,
         leaveRequest.days_requested,
